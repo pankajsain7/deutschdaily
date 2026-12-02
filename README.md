@@ -94,6 +94,7 @@ Die Synchronisierung von „Leben in Deutschland“ benötigt eine Upstash-kompa
 
 ## Leben in Deutschland
 
+- Beim ersten Öffnen erscheint ein kurzer Hinweis, dass Pankaj die App gebaut hat. Danach merkt sich die App das in `localStorage` (`dd-lid-welcomed`).
 - Eine Startseite: gelernte Fragen, **Tägliche Runde**, **Probetest**, **Fehler üben**, **Gespeichert**, die vier Themen und **Alle Fragen**. **Fehler üben** erscheint erst, wenn es dort etwas gibt.
 - **Tägliche Runde** übt zehn Fragen: zuerst fällige Wiederholungen (nach 1, 3, 7, 14 und 30 Tagen), dann neue Fragen.
 - **Themen** sind die drei Bereiche des Orientierungskurses und die zehn Landesfragen für Baden-Württemberg, jeweils mit Fortschritt. **Alle Fragen** führt der Reihe nach durch alle 310 Katalogfragen. Jede Runde merkt sich ihre Position; der Pfeil oben links führt zurück zur Startseite.
