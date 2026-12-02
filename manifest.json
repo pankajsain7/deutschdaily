@@ -1,15 +1,15 @@
 {
-  "name": "DeutschDaily",
-  "short_name": "DeutschDaily",
+  "name": "Leben in Deutschland",
+  "short_name": "Leben in DE",
   "description": "Übungen zum Test Leben in Deutschland für Baden-Württemberg",
   "lang": "de",
   "id": "/DEDaily.html",
-  "start_url": "/DEDaily.html",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "theme_color": "#f4f6f2",
-  "background_color": "#f4f6f2",
+  "theme_color": "#f4f1ea",
+  "background_color": "#f4f1ea",
   "categories": ["education"],
   "icons": [
     {

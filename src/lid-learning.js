@@ -10,6 +10,22 @@
 /** @typedef {{ version: number, rounds: LiDRound[], practice: LiDPractice | null, parkedPractices: LiDPractice[], exam: LiDExam | null, savedQuestionIds: string[] }} LiDData */
 
 const LiDLearning = (() => {
+  const pad = number => String(number).padStart(2, '0');
+  const dateKey = (date = new Date()) => {
+    const d = new Date(date);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+  const today = () => dateKey();
+  function parseDateKey(key) {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(key || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+    return d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]) ? d : null;
+  }
+  const normalizeDateKey = key => {
+    const d = parseDateKey(key);
+    return d ? dateKey(d) : null;
+  };
   const questions = typeof LID_QUESTIONS === 'undefined' ? [] : LID_QUESTIONS;
   const byId = new Map(questions.map(question => [question.id, question]));
   const stateIds = questions.filter(question => question.id.startsWith('bw-')).map(question => question.id);
@@ -178,8 +194,6 @@ const LiDLearning = (() => {
     };
   }
 
-  const practiceGroup = mode => mode === 'daily' ? 'all' : mode;
-
   function readData(raw) {
     const rounds = readRounds(raw);
     if (!rounds) return null;
@@ -189,7 +203,7 @@ const LiDLearning = (() => {
     for (const candidate of [raw.practice, ...rawParked]) {
       const practice = readPractice(candidate, rounds);
       if (!practice) continue;
-      const mode = practiceGroup(rounds.find(round => round.id === practice.id).mode);
+      const { mode } = rounds.find(round => round.id === practice.id);
       if (practiceModes.has(mode)) continue;
       practiceModes.add(mode);
       practices.push(practice);
@@ -220,7 +234,9 @@ const LiDLearning = (() => {
   }
 
   function reviewOn(day, offset) {
-    return addDaysKey(offset, parseDateKey(day));
+    const d = parseDateKey(day);
+    d.setDate(d.getDate() + offset);
+    return dateKey(d);
   }
 
   function progress(data, day = today()) {
@@ -348,7 +364,7 @@ const LiDLearning = (() => {
 
   /** @param {LiDData} data @param {LiDPracticeMode} mode */
   function findPractice(data, mode) {
-    return data.rounds.find(round => practiceGroup(round.mode) === practiceGroup(mode)
+    return data.rounds.find(round => round.mode === mode
       && (round.id === data.practice?.id || data.parkedPractices.some(item => item.id === round.id)));
   }
 
@@ -357,14 +373,7 @@ const LiDLearning = (() => {
     if (!ready) return data;
     const round = findPractice(data, mode);
     if (!round) return beginPractice(data, mode, id, exerciseIds(mode, data, dateKey(now), random));
-    const next = resumePractice(data, round.id);
-    if (mode === 'all' && round.mode === 'daily') {
-      const seen = new Set(next.practice.items.map(item => item.questionId));
-      const remaining = questions.filter(question => !seen.has(question.id));
-      const items = [...next.practice.items, ...remaining.map(question => ({ questionId: question.id, retry: false }))];
-      return { ...next, practice: { ...next.practice, items }, rounds: replaceRound(next, { ...round, mode }) };
-    }
-    return next;
+    return resumePractice(data, round.id);
   }
 
   /** @param {LiDRound} round @returns {string[]} */

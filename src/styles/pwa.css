@@ -1,21 +1,9 @@
-body {
-  font-family: "Source Sans 3", var(--font-sans);
+.lid-app-options {
+  display: none;
 }
 
-.lid-app-button {
-  margin-inline-start: auto;
-  min-height: 44px;
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--white);
-  color: var(--accent);
-  font: 650 15px/1.2 var(--font-sans);
-  cursor: pointer;
-}
-
-.lid-app-button:hover {
-  background: var(--accent-soft);
+.dd-pwa .lid .lid-app-options {
+  display: grid;
 }
 
 .lid-install-dialog {
@@ -29,7 +17,7 @@ body {
   border-radius: 14px;
   background: var(--white);
   color: var(--text);
-  font: 16px/1.5 "Source Sans 3", var(--font-sans);
+  font: 16px/1.5 var(--font-sans);
 }
 
 .lid-install-dialog::backdrop {
@@ -72,17 +60,8 @@ body {
   color: var(--text-2);
 }
 
-.lid-offline-status[data-ready] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 .lid-install-section {
   display: grid;
   gap: 8px;
   margin-top: 16px;
-}
-
-#app-offline-retry {
-  margin-top: 8px;
 }

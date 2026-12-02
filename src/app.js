@@ -1,11 +1,11 @@
 // ══════════════════════════════════════════════
 // STATE
 // ══════════════════════════════════════════════
-let V = { view: LID_VIEW, todayTab: 'vocab', topicId: null, filter: 'all', query: '', speaking: null, libTab: 'learned', libType: 'vocab', historyDay: null, progressTab: 'overview', progressType: 'vocab', freqFilter: 'all', freqRange: 'all', freqPage: 1, freqRevealed: {} };
+let V = { view: 'today', todayTab: 'vocab', topicId: null, filter: 'all', query: '', speaking: null, libTab: 'learned', libType: 'vocab', historyDay: null, progressTab: 'overview', progressType: 'vocab', freqFilter: 'all', freqRange: 'all', freqPage: 1, freqRevealed: {} };
 
 const PAGE_SIZE = 50;
 
-const VALID_VIEWS = new Set([LID_VIEW, 'archiv', 'today', 'browse', 'practice', 'kursplan', 'frequency', 'saved', 'progress', 'history-day']);
+const VALID_VIEWS = new Set(['today', 'browse', 'practice', 'kursplan', 'frequency', 'saved', 'progress', 'history-day']);
 const VALID_PROGRESS_TABS = new Set(['overview', 'activity']);
 const VALID_FILTERS = new Set(['all', 'unlearned', 'learned', 'favorites']);
 const VALID_FREQ_FILTERS = new Set(['all', 'new', 'due', 'learned', 'saved']);
@@ -15,12 +15,12 @@ const VALID_LIBRARY_TYPES = new Set(['sentences', 'vocab']);
 const TOPIC_IDS = new Set(TOPICS.map(t => t.id));
 
 function normalizeViewName(view) {
-  const raw = String(view || LID_VIEW);
+  const raw = String(view || 'today');
   if (raw === 'library') return 'saved';
   if (raw === 'stats' || raw === 'history') return 'progress';
   if (raw === 'vocab') return 'frequency';
   if (raw === 'patterns') return 'browse';
-  return VALID_VIEWS.has(raw) ? raw : LID_VIEW;
+  return VALID_VIEWS.has(raw) ? raw : 'today';
 }
 function normalizeProgressTab(value) {
   const raw = String(value || 'overview');
@@ -28,7 +28,7 @@ function normalizeProgressTab(value) {
 }
 
 function stateFromUrl(href) {
-  const fallback = { view: LID_VIEW, todayTab: 'vocab', topicId: null, filter: 'all', query: '', libTab: 'learned', libType: 'vocab', historyDay: null, progressTab: 'overview', progressType: 'vocab', freqFilter: 'all', freqRange: 'all' };
+  const fallback = { view: 'today', todayTab: 'vocab', topicId: null, filter: 'all', query: '', libTab: 'learned', libType: 'vocab', historyDay: null, progressTab: 'overview', progressType: 'vocab', freqFilter: 'all', freqRange: 'all' };
   let params;
   try {
     const base = window.location && window.location.href ? window.location.href : 'http://localhost/';
@@ -38,7 +38,7 @@ function stateFromUrl(href) {
   }
   const viewParam = params.get('view');
   const mode = params.get('mode');
-  const view = normalizeViewName(viewParam || (['sentences', 'vocab'].includes(mode) ? 'today' : LID_VIEW));
+  const view = normalizeViewName(viewParam);
   const topic = params.get('topic');
   const filter = params.get('filter');
   const range = params.get('range');
@@ -79,7 +79,7 @@ function urlFromState(state = V) {
   const params = new URLSearchParams();
   const view = normalizeViewName(state.view);
   const publicView = view === 'saved' ? 'library' : (view === 'history-day' || view === 'progress') ? 'progress' : view;
-  if (publicView !== LID_VIEW) params.set('view', publicView);
+  params.set('view', publicView);
   if (view === 'today') {
     if (state.todayTab === 'sentences') params.set('mode', 'sentences');
   } else if (view === 'browse') {
@@ -132,7 +132,6 @@ function commitState({ replace = false, scroll = false } = {}) {
 }
 function nav(view, extra) {
   const nextView = normalizeViewName(view);
-  if (V.view === LID_VIEW && nextView === LID_VIEW) LiDView.goHome();
   V.view = nextView;
   if (nextView === 'today' && (extra === 'sentences' || extra === 'vocab')) V.todayTab = extra;
   V.topicId = nextView === 'browse' && extra && TOPIC_IDS.has(extra) ? extra : null;
@@ -143,7 +142,6 @@ function nav(view, extra) {
   V.query = '';
   V.historyDay = null;
   commitState({ scroll: true });
-  if (nextView === 'archiv') document.getElementById('archive-heading')?.focus();
 }
 function setTodayTab(tab) {
   const mode = tab === 'vocab' ? 'vocab' : 'sentences';
@@ -252,17 +250,7 @@ function render() {
   const root = document.getElementById('root');
   // Kursplan needs full-width layout without the default max-width constraint
   root.classList.toggle('kursplan-active', V.view === 'kursplan');
-  if (V.view === LID_VIEW) {
-    LiDView.mount(root);
-    return;
-  }
-  LiDView.unmount();
-  document.documentElement.lang = 'en';
-  document.title = 'DeutschDaily';
-  const theme = document.querySelector('meta[name="theme-color"]');
-  if (theme) theme.content = '#4F46E5';
-  if (V.view === 'archiv') root.innerHTML = renderArchive();
-  else if (V.view === 'today') root.innerHTML = renderToday();
+  if (V.view === 'today') root.innerHTML = renderToday();
   else if (V.view === 'browse' && V.topicId) root.innerHTML = renderTopic();
   else if (V.view === 'browse') root.innerHTML = renderBrowse();
   else if (V.view === 'practice') root.innerHTML = renderPracticeHub();
@@ -284,19 +272,11 @@ function updateHeader() {
   document.getElementById('stk-n').textContent = DB.streak;
 }
 function updateNavBtns() {
-  ['archiv', 'today', 'practice', 'browse', 'kursplan', LID_VIEW].forEach(v => {
+  ['today', 'practice', 'browse', 'kursplan'].forEach(v => {
     const el = document.getElementById('nb-' + v);
     if (el) el.className = 'nb' + (V.view === v ? ' on' : '');
     const mel = document.getElementById('mnb-' + v);
     if (mel) mel.className = 'mnb' + (V.view === v ? ' on' : '');
-  });
-  ['nb-', 'mnb-'].forEach(prefix => {
-    [LID_VIEW, 'archiv'].forEach(view => {
-      const entry = document.getElementById(prefix + view);
-      if (!entry) return;
-      if (V.view === view) entry.setAttribute('aria-current', 'page');
-      else entry.removeAttribute('aria-current');
-    });
   });
   const wordsActive = V.view === 'frequency';
   const wordsBtn = document.getElementById('nb-words');
@@ -316,25 +296,6 @@ function updateNavBtns() {
   const showVocabStat = (V.view === 'today' && V.todayTab === 'vocab') || ['frequency', 'practice', 'progress', 'history-day'].includes(V.view);
   if (sc) sc.textContent = showVocabStat ? DB.freqLearned.size : DB.learned.size;
   if (scLbl) scLbl.textContent = showVocabStat ? 'vocab learned' : 'sentences learned';
-}
-
-function renderArchive() {
-  const entries = [
-    ['today', 'Tagesübungen'],
-    ['practice', 'Vokabeltraining'],
-    ['frequency', 'Wortschatz'],
-    ['browse', 'Sätze'],
-    ['kursplan', 'A1–B1-Kursplan'],
-    ['saved', 'Bibliothek'],
-    ['progress', 'Fortschritt und Verlauf'],
-  ];
-  return `<section class="archive-page" aria-labelledby="archive-heading" lang="de">
-    <h1 id="archive-heading" class="page-title" tabindex="-1">DeutschDaily-Archiv</h1>
-    <p class="page-sub">Frühere Übungen und dein gespeicherter Lernstand.</p>
-    <ul class="archive-links">
-      ${entries.map(([view, label]) => `<li><a href="${escapeHtml(urlFromState({ view }))}">${label}</a></li>`).join('')}
-    </ul>
-  </section>`;
 }
 
 // ─── KURSPLAN ─────────────────────────────────
@@ -2564,7 +2525,6 @@ function frequencyPracticePrev() {
 
 // ─── KEYBOARD SHORTCUTS ───────────────────────
 document.addEventListener('keydown', e => {
-  if (V.view === LID_VIEW) return;
   const tag = document.activeElement ? document.activeElement.tagName : '';
   const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || (document.activeElement && document.activeElement.isContentEditable);
   if (isTyping) return;
@@ -2817,37 +2777,25 @@ function mergeAttempts(currentAttempts = [], importedAttempts = []) {
 }
 
 async function applyImport(text, errEl = document.getElementById('import-err')) {
-  const german = V.view === LID_VIEW;
-  const show = (en, de) => {
+  const show = message => {
     if (errEl) {
-      errEl.textContent = german ? de : en;
+      errEl.textContent = message;
       errEl.style.display = 'block';
     }
   };
   if (!text.trim()) {
-    show('Nothing to import — paste or load a file first.', 'Die Sicherungsdatei ist leer.');
+    show('Nothing to import — paste or load a file first.');
     return false;
   }
   let parsed;
   try { parsed = JSON.parse(text); } catch (error) {
-    show('Invalid JSON. Make sure you copied the full text without changes.', 'Die Datei enthält ungültige JSON-Daten.');
+    show('Invalid JSON. Make sure you copied the full text without changes.');
     return false;
   }
   const legacyData = parsed && (Array.isArray(parsed.learned) || Array.isArray(parsed.freqLearned) || parsed.streak || parsed.srs || parsed.freqSrs || parsed.freqRatingState || parsed.attempts || parsed.freqAttempts);
-  if (!legacyData && !parsed?.lid) {
-    show('This doesn\'t look like a DeutschDaily backup file.', 'Wähle eine Sicherungsdatei aus DeutschDaily.');
+  if (!legacyData) {
+    show('This doesn\'t look like a DeutschDaily backup file.');
     return false;
-  }
-  if (parsed.lid !== undefined) {
-    try {
-      if (!await LiDStore.importBackup(parsed.lid)) {
-        show('The Leben in Deutschland backup data is invalid.', 'Die Sicherung enthält ungültige Daten für „Leben in Deutschland“.');
-        return false;
-      }
-    } catch (error) {
-      show('The backup could not be imported.', 'Die Sicherung konnte nicht importiert werden.');
-      return false;
-    }
   }
   const imported = normalizeDb(parsed);
   const current = dbToObj();
@@ -2885,14 +2833,12 @@ async function applyImport(text, errEl = document.getElementById('import-err')) 
   const saved = save();
   render();
   if (!saved) {
-    show('The imported progress could not be saved on this device.', 'Der importierte Lernstand konnte nicht auf diesem Gerät gespeichert werden.');
+    show('The imported progress could not be saved on this device.');
     return false;
   }
   const ddModal = document.getElementById('dd-modal');
   if (ddModal) ddModal.remove();
-  showAppToast(V.view === LID_VIEW
-    ? 'Sicherung importiert.'
-    : `Imported ${merged.freqLearned.length} vocab words · ${merged.learned.length} sentences`);
+  showAppToast(`Imported ${merged.freqLearned.length} vocab words · ${merged.learned.length} sentences`);
   return true;
 }
 
@@ -3439,7 +3385,6 @@ function startReviewFromReminder() {
 }
 
 function maybeShowReviewReminder() {
-  if (V.view === LID_VIEW || V.view === 'archiv') return;
   if (!shouldPromptReview()) return;
   const dueCount = getFreqReviewIds().length;
   const ov = document.createElement('div');

@@ -6,18 +6,11 @@ const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
 const html = read('DEDaily.html');
-const expectedScripts = [
-  'src/content.js',
-  'src/learning.js',
-  'src/frequency-dictionary-data.js',
-  'src/storage.js',
-  'src/lid-catalog.js',
-  'src/lid-learning.js',
-  'src/lid-view.js',
-  'src/app.js',
-  'src/lid-sync.js',
-  'src/pwa.js',
-];
+const lidHtml = read('index.html');
+const expectedScripts = {
+  'DEDaily.html': [html, ['src/content.js', 'src/learning.js', 'src/frequency-dictionary-data.js', 'src/storage.js', 'src/app.js']],
+  'index.html': [lidHtml, ['src/lid-catalog.js', 'src/lid-english.js', 'src/lid-learning.js', 'src/lid-view.js', 'src/lid-sync.js', 'src/pwa.js']],
+};
 
 const errors = [];
 const topicTargets = {
@@ -49,42 +42,34 @@ function uniqueNormalized(value) {
     .replace(/\s+/g, ' ');
 }
 
-for (const script of expectedScripts) {
-  const escaped = script.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  record(new RegExp(`src="${escaped}(?:\\?[^"]*)?"`).test(html), `DEDaily.html missing ${script}`);
+for (const [page, [source, scripts]] of Object.entries(expectedScripts)) {
+  for (const script of scripts) {
+    const escaped = script.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    record(new RegExp(`src="${escaped}(?:\\?[^"]*)?"`).test(source), `${page} missing ${script}`);
+  }
+  record(/rel="icon" href="src\/assets\/logo\.svg" type="image\/svg\+xml"/.test(source), `${page} missing SVG favicon`);
 }
+record(!/(?:src|href)="(?:src\/(?:lid-|pwa\.js|styles\/lid\.css)|manifest\.json)/.test(html), 'DEDaily.html must not load Leben in Deutschland');
+record(!/lid\.css/.test(read('src/styles.css')), 'src/styles.css must not import Leben in Deutschland styles');
 record(/href="src\/styles\.css(?:\?[^"]*)?"/.test(html), 'DEDaily.html missing src/styles.css');
-record(/rel="icon" href="src\/assets\/logo\.svg" type="image\/svg\+xml"/.test(html), 'DEDaily.html missing SVG favicon');
 record(fs.existsSync(path.join(root, 'src/assets/logo.svg')), 'src/assets/logo.svg missing');
 record(fs.existsSync(path.join(root, 'api/tts.js')), 'api/tts.js missing');
 record(fs.existsSync(path.join(root, 'resources', 'deutsch-a1-b1-kursplan.html')), 'resources/deutsch-a1-b1-kursplan.html missing');
-
-try {
-  const vercelConfig = JSON.parse(read('vercel.json'));
-  const rewrites = Array.isArray(vercelConfig.rewrites) ? vercelConfig.rewrites : [];
-  const hasRootRewrite = rewrites.some(rewrite => (
-    rewrite &&
-    rewrite.source === '/' &&
-    rewrite.destination === '/DEDaily.html'
-  ));
-  record(hasRootRewrite, 'vercel.json must rewrite / to /DEDaily.html');
-} catch (error) {
-  errors.push(`vercel.json invalid or missing: ${error.message}`);
-}
 
 const source = [
   read('src/content.js'),
   read('src/learning.js'),
   read('src/frequency-dictionary-data.js'),
   read('src/lid-catalog.js'),
-  'globalThis.__dd = { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_QUESTIONS };'
+  read('src/lid-english.js'),
+  'globalThis.__dd = { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_QUESTIONS, LID_ENGLISH };'
 ].join('\n');
 
 const sandbox = { console };
 vm.createContext(sandbox);
 vm.runInContext(source, sandbox, { filename: 'validate-content.vm.js' });
 
-const { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_QUESTIONS } = sandbox.__dd;
+const { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_QUESTIONS, LID_ENGLISH } = sandbox.__dd;
 
 try {
   const manifest = JSON.parse(read('manifest.json'));
@@ -92,22 +77,21 @@ try {
     [read('src/lid-catalog.js'), read('sw.js'), 'APP_SHELL;'].join('\n'),
     { importScripts() {}, self: { addEventListener() {} } },
   );
-  const origin = new URL('https://deutschdaily.test/DEDaily.html');
-  const required = [...html.matchAll(/(?:src|href)="((?:src\/|manifest\.json)[^"]*)"/g)].map(match => match[1]);
-  required.push(...Array.from(read('src/styles.css').matchAll(/@import url\("\.\/([^"]+)"\)/g), match => 'src/' + match[1]));
-  required.push('src/assets/fonts/source-sans-3.woff2', 'resources/deutsch-a1-b1-kursplan.html');
+  const origin = new URL('https://deutschdaily.test/index.html');
+  const required = [...lidHtml.matchAll(/(?:src|href)="((?:src\/|manifest\.json)[^"]*)"/g)].map(match => match[1]);
+  required.push('index.html', 'src/assets/fonts/source-sans-3.woff2');
   for (const question of LID_QUESTIONS) {
     for (const figure of question.figures || []) required.push('src/assets/lid/' + figure.file);
   }
-  record(manifest.display === 'standalone' && manifest.scope === '/' && manifest.id === '/DEDaily.html',
-    'manifest must keep the standalone app identity and scope');
-  required.push(manifest.start_url);
+  // The id predates the split; changing it would orphan apps that are already installed.
+  record(manifest.display === 'standalone' && manifest.scope === '/' && manifest.id === '/DEDaily.html' && manifest.start_url === '/',
+    'manifest must keep the standalone app identity and open Leben in Deutschland');
   for (const size of [192, 512]) {
     const icon = manifest.icons.find(item => item.sizes === `${size}x${size}` && item.type === 'image/png');
     record(Boolean(icon), `manifest must declare a ${size}px PNG icon`);
     if (icon) required.push(icon.src);
   }
-  const appleIcon = html.match(/rel="apple-touch-icon" sizes="180x180" href="([^"]+)"/);
+  const appleIcon = lidHtml.match(/rel="apple-touch-icon" sizes="180x180" href="([^"]+)"/);
   record(Boolean(appleIcon), 'missing 180px Apple touch icon');
   for (const icon of [...manifest.icons, { src: appleIcon?.[1] || '', sizes: '180x180' }]) {
     const pathname = new URL(icon.src, origin).pathname;
@@ -150,7 +134,11 @@ for (const [index, question] of LID_QUESTIONS.entries()) {
     record(Boolean(figure.alt.trim()) && fs.existsSync(path.join(root, 'src/assets/lid', figure.file)),
       `missing figure or description for ${question.id}`);
   }
+  const en = LID_ENGLISH[question.id];
+  record(en?.rev === question.revision && Boolean(en.q.trim()) && en.o.length === 4 && en.o.every(option => option.trim()),
+    `English translation missing or outdated for ${question.id}`);
 }
+record(Object.keys(LID_ENGLISH).length === LID_QUESTIONS.length, 'English translations for unknown LiD questions');
 
 for (const [topicId, expected] of Object.entries(topicTargets)) {
   const actual = SENTENCES.filter(s => s.t === topicId).length;

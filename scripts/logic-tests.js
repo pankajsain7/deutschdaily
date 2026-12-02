@@ -13,11 +13,7 @@ const source = [
   read('src/frequency-dictionary-data.js'),
   read('src/backup-presets.js'),
   read('src/storage.js'),
-  read('src/lid-catalog.js'),
-  read('src/lid-learning.js'),
-  read('src/lid-view.js'),
   read('src/app.js'),
-  read('src/lid-sync.js'),
   'renderPractice = () => {}; updateHeader = () => {}; render = () => {};',
   `globalThis.__test = {
     SENTENCES,
@@ -38,7 +34,6 @@ const source = [
     startPractice,
     setPracticeDir,
     renderKursplan,
-    renderArchive,
     setPracticeState: value => { P = value; },
     getPracticeState: () => P,
     DB: () => DB,
@@ -48,10 +43,6 @@ const source = [
     renderRevealDetails,
     applyImport,
     backupExportObj,
-    LiDLearning,
-    LiDStore,
-    LiDView,
-    lidSync,
     mergeAttempts,
     mergeSrsMaps,
     validFrequencyRankSet,
@@ -196,6 +187,20 @@ vm.createContext(sandbox);
 vm.runInContext(source, sandbox, { filename: 'logic-tests.vm.js' });
 
 const t = sandbox.__test;
+
+// Leben in Deutschland runs on its own page, so it gets its own global scope here too.
+const lidContext = vm.createContext({ ...sandbox });
+vm.runInContext([
+  read('src/lid-catalog.js'),
+  read('src/lid-english.js'),
+  read('src/lid-learning.js'),
+  read('src/lid-view.js'),
+  read('src/lid-sync.js'),
+  'globalThis.__lid = { LiDLearning, LiDStore, LiDView, lidSync };',
+].join('\n'), lidContext, { filename: 'lid-tests.vm.js' });
+Object.assign(t, lidContext.__lid);
+const lidBackup = () => JSON.stringify({ exportedAt: new Date().toISOString(), lid: t.LiDStore.backup() });
+const importLiD = text => t.LiDStore.importBackup(JSON.parse(text).lid);
 
 function reset(raw = {}) {
   t.objToDB(raw);
@@ -769,20 +774,12 @@ async function testLiD() {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   };
   const roundId = index => String(index).padStart(32, '0');
-  assert.equal(t.stateFromUrl('http://localhost/DEDaily.html?view=leben-in-deutschland').view, 'leben-in-deutschland');
-  assert.equal(t.stateFromUrl('http://localhost/DEDaily.html').view, 'leben-in-deutschland');
-  assert.equal(t.stateFromUrl('http://localhost/').view, 'leben-in-deutschland');
-  assert.equal(t.stateFromUrl('http://localhost/DEDaily.html?view=unknown').view, 'leben-in-deutschland');
-  assert.equal(t.urlFromState({ view: 'leben-in-deutschland' }), '/DEDaily.html');
-  assert.equal(t.stateFromUrl('http://localhost/DEDaily.html?view=archiv').view, 'archiv');
-  assert.equal(t.urlFromState({ view: 'archiv' }), '/DEDaily.html?view=archiv');
+  assert.equal(t.stateFromUrl('http://localhost/DEDaily.html?view=archiv').view, 'today', 'retired views fall back to today');
+  assert.equal(t.urlFromState({ view: 'today' }), '/DEDaily.html?view=today', 'old-app URLs always name a view');
   const legacyHome = t.stateFromUrl('http://localhost/DEDaily.html?mode=sentences');
   assert.equal(legacyHome.view, 'today');
   assert.equal(legacyHome.todayTab, 'sentences');
   assert.equal(t.urlFromState(legacyHome), '/DEDaily.html?view=today&mode=sentences');
-  for (const view of ['today', 'practice', 'frequency', 'browse', 'kursplan', 'library', 'progress']) {
-    assert(t.renderArchive().includes(`href="/DEDaily.html?view=${view}"`), `Archive links to ${view}`);
-  }
   assert(t.LiDLearning.ready);
 
   let data = lid.startPractice(lid.blank(), 'state', roundId(1), start);
@@ -864,11 +861,10 @@ async function testLiD() {
   assert.equal(new Set(daily.practice.items.map(item => item.questionId)).size, 10);
   const dailyAnswer = lid.byId.get(daily.practice.items[0].questionId).answer;
   assert.equal(lid.checkPractice(daily, roundId(5), 0, (dailyAnswer + 1) % 4, timestamp(11)).practice.items.length, 10);
-  const legacyDay = lid.readData({ ...daily, parkedPractices: undefined });
-  const expanded = lid.startPractice(legacyDay, 'all', roundId(6), timestamp(11));
-  assert.equal(expanded.practice.id, daily.practice.id, 'opening all questions preserves a legacy round');
-  assert.deepEqual(expanded.practice.items.slice(0, 10), daily.practice.items);
-  assert.equal(new Set(expanded.practice.items.map(item => item.questionId)).size, 310);
+  const separate = lid.startPractice(daily, 'all', roundId(6), timestamp(11));
+  assert.notEqual(separate.practice.id, daily.practice.id, 'the full catalog does not absorb the daily round');
+  assert.equal(separate.practice.items.length, 310);
+  assert.equal(lid.startPractice(separate, 'daily', roundId(9), timestamp(11)).practice.id, daily.practice.id, 'the daily round keeps its position');
 
   const allId = roundId(7);
   let all = lid.startPractice(lid.blank(), 'all', allId, start);
@@ -968,17 +964,17 @@ async function testLiD() {
   assert.match(t.LiDStore.warning(), /geladen/);
   await t.LiDStore.update(() => data);
   assert.equal(store[`${t.LiDStore.key}_recovery`], 'corrupt local data');
-  const backup = t.backupExportObj();
-  assert.equal(backup.lid.rounds.length, data.rounds.length);
-  assert.deepEqual(backup.lid.practice, data.practice, 'backups include the current practice position');
-  const copy = JSON.stringify(backup);
+  const copy = lidBackup();
+  assert.equal(JSON.parse(copy).lid.rounds.length, data.rounds.length);
+  assert.deepEqual(JSON.parse(copy).lid.practice, data.practice, 'backups include the current practice position');
   delete store[t.LiDStore.key];
-  await t.applyImport(copy);
-  await t.applyImport(copy);
+  await importLiD(copy);
+  await importLiD(copy);
   assert.equal(lid.progress(t.LiDStore.read()).attempts, stats.attempts, 'import restores attempts without duplicating them');
+  assert(!('lid' in t.backupExportObj()), 'vocabulary backups no longer carry Leben in Deutschland data');
   await t.applyImport(JSON.stringify({ learned: ['un1'] }));
   assert(t.DB().learned.has('un1'), 'legacy backup remains compatible');
-  assert.equal(lid.progress(t.LiDStore.read()).attempts, stats.attempts, 'legacy backup preserves LiD progress');
+  assert.equal(lid.progress(t.LiDStore.read()).attempts, stats.attempts, 'vocabulary imports leave LiD progress alone');
   assert.equal(await t.LiDStore.importBackup({ version: 1, rounds: [{ mode: 'exam', attempts: [] }] }), false);
 
   const practiceCopyId = roundId(100);
@@ -991,22 +987,22 @@ async function testLiD() {
   ongoing = lid.startExam(ongoing, examCopyId, start);
   ongoing = lid.selectExam(ongoing, examCopyId, 0, 2, start);
   await t.LiDStore.update(() => ongoing);
-  const transferred = JSON.stringify(t.backupExportObj());
+  const transferred = lidBackup();
   delete store[t.LiDStore.key];
-  assert(await t.applyImport(transferred));
+  assert(await importLiD(transferred));
   const restored = t.LiDStore.read();
   assert.deepEqual(restored.practice, ongoing.practice, 'unanswered practice round transfers to a fresh installation');
   assert.deepEqual(restored.parkedPractices, ongoing.parkedPractices, 'paused practice transfers with its cursor');
   assert.deepEqual(restored.exam, ongoing.exam, 'test selections and original deadline transfer');
-  assert(await t.applyImport(transferred));
+  assert(await importLiD(transferred));
   assert.deepEqual(t.LiDStore.read(), restored, 'reimporting the same file leaves the restored progress intact');
 
   delete store[t.LiDStore.key];
   failingStorageKey = t.LiDStore.key;
-  assert.equal(await t.applyImport(transferred), false, 'an unwritable LiD store cannot report a successful import');
+  await assert.rejects(importLiD(transferred), 'an unwritable LiD store cannot report a successful import');
   assert.match(t.LiDStore.warning(), /nicht speichern/);
   failingStorageKey = null;
-  assert(await t.applyImport(transferred), 'a failed import can be retried when storage recovers');
+  assert(await importLiD(transferred), 'a failed import can be retried when storage recovers');
   console.log('Leben in Deutschland logic-tests passed');
 }
 
@@ -1035,27 +1031,21 @@ async function testLiDErrorTraining() {
   const { LiDLearning, LiDStore, LiDView } = t;
   const { root, click, submit } = mountLiDForTest();
   assert.doesNotMatch(root.innerHTML, /Fehlerverlauf/);
+  assert.match(root.innerHTML, />10 neue Fragen</);
+  assert.doesNotMatch(root.innerHTML, /data-value="errors"/, 'Fehlertraining stays hidden without mistakes');
   await click('start-practice', 'all');
   const catalog = LiDStore.read().practice;
-  assert.match(root.innerHTML, /Aufgabe 1 von 310/);
+  assert.match(root.innerHTML, />1\/310</);
+  assert.equal([...root.innerHTML.matchAll(/class="lid-en" lang="en"/g)].length, 5, 'practice offers English for the question and all options');
+  assert.match(root.innerHTML, /data-lid-action="toggle-english"/);
   await click('home');
-  await click('topics');
   await click('start-practice', 'state');
   const practice = LiDStore.read().practice;
-  assert.match(root.innerHTML, /Aufgabe 1 von 10/);
-  await click('topics');
-  await click('home');
-  await click('start-practice', 'errors');
-  assert.match(root.innerHTML, /Du hast keine offenen Fehler/);
-  assert.strictEqual(LiDStore.read().practice, practice, 'an empty review leaves the round open');
+  assert.match(root.innerHTML, />1\/10</);
 
-  await click('home');
-  await click('topics');
-  await click('start-practice', 'state');
   const correct = LiDLearning.byId.get(practice.items[0].questionId).answer;
   await submit(practice.id, (correct + 1) % 4);
   assert.match(root.innerHTML, /<strong>Falsch<\/strong>/);
-  await click('topics');
   await click('home');
   await click('start-practice', 'errors');
   const { practice: review, parkedPractices } = LiDStore.read();
@@ -1069,20 +1059,17 @@ async function testLiDErrorTraining() {
   assert.equal(legacy.parkedPractices[0].id, practice.id, 'the previous single paused round is retained');
 
   await click('home');
-  await click('topics');
   await click('start-practice', 'state');
   assert.match(root.innerHTML, /<strong>Falsch<\/strong>/, 'the regular round keeps its answered question');
-  await click('topics');
   await click('home');
   await click('start-practice', 'errors');
   await submit(review.id, correct);
   await click('next-practice', '', { dataset: { lidRound: review.id, index: '0' } });
-  assert.match(root.innerHTML, /Übungsrunde abgeschlossen/);
+  assert.match(root.innerHTML, /class="lid-score"[^>]*>1<span>\/1</);
   assert.deepEqual(LiDStore.read().practice, parkedPractices[1], 'finishing review restores the most recent round');
   await click('home');
   await click('start-practice', 'all');
   assert.deepEqual(LiDStore.read().practice, catalog, 'the catalog round can still be resumed');
-  LiDView.unmount();
   console.log('Fehlertraining navigation tests passed');
 }
 
@@ -1102,23 +1089,20 @@ async function testLiDTopics() {
   assert(topicIds.get('society').includes('de-182'), 'the synagogue question is grouped with religious diversity');
   assert(topicIds.get('state').every(id => id.startsWith('bw-')));
 
-  await click('topics');
   await click('start-practice', 'politics');
   const politics = LiDStore.read().practice;
   const question = lid.byId.get(politics.items[0].questionId);
   await submit(politics.id, (question.answer + 1) % 4);
-  await click('topics');
-  assert.match(root.innerHTML, /Fortsetzen · 1 von \d+ beantwortet · 1 offener Fehler/);
+  await click('home');
+  assert.match(root.innerHTML, /Politik in der Demokratie<\/strong>[^]*?class="lid-row-meta">1\/\d+</);
   await click('start-practice', 'history');
   const switched = lid.readData(JSON.parse(store[LiDStore.key]));
   assert.equal(switched.parkedPractices[0].id, politics.id, 'each topic retains its own saved position');
-  await click('stop-practice', '', { dataset: { lidRound: switched.practice.id, index: '0' } });
-  assert.match(root.innerHTML, /id="lid-heading" tabindex="-1">Nach Themen üben/);
+  await click('home');
   await click('start-practice', 'politics');
   assert.match(root.innerHTML, /<strong>Falsch<\/strong>/, 'resuming the topic restores the checked answer');
-  const { lid: backup } = t.backupExportObj();
+  const backup = LiDStore.backup();
   assert.equal(lid.topicProgress({ ...lid.blank(), rounds: lid.readRounds(backup) })[0].errors, 1);
-  LiDView.unmount();
 
   const id = '1'.repeat(32);
   let completed = lid.startPractice(lid.blank(), 'politics', id);
@@ -1141,16 +1125,15 @@ async function testLiDExamProfile() {
     if (!nodes.has(selector)) nodes.set(selector, makeElement());
     return nodes.get(selector);
   };
-  await click('profile');
-  assert.match(root.innerHTML, /Hier erscheinen deine abgeschlossenen Probetests/);
-  await click('home');
   await click('exam-intro');
-  assert.match(root.innerHTML, /30 allgemeine Fragen und 3 Fragen zu Baden-Württemberg/);
-  assert.equal(LiDStore.read().exam, null, 'exam instructions do not start the timer');
+  assert.match(root.innerHTML, /33 Fragen · 60 Minuten/);
+  assert.doesNotMatch(root.innerHTML, /data-lid-action="show-result"/);
+  assert.equal(LiDStore.read().exam, null, 'opening the Probetest screen does not start the timer');
 
   await click('start-exam');
   assert.equal([...root.innerHTML.matchAll(/class="lid-exam-number/g)].length, 33);
   assert.match(root.innerHTML, /id="lid-timer"/);
+  assert.doesNotMatch(root.innerHTML, /lid-en|toggle-english/, 'the Probetest stays German only');
   const exam = LiDStore.read().exam;
   const owner = { dataset: { lidRound: exam.id, index: '0' } };
   await click('toggle-bookmark', exam.questionIds[0], owner);
@@ -1162,46 +1145,46 @@ async function testLiDExamProfile() {
   await choose();
   assert.equal(LiDStore.read().exam.selections[0], wrong);
   assert.doesNotMatch(root.innerHTML, /id="lid-feedback"/);
-  await click('clear-exam-answer', '', owner);
-  assert.equal(LiDStore.read().exam.selections[0], null);
-  await choose();
+  await click('home');
+  assert.match(root.innerHTML, /class="lid-row-meta">läuft</);
+  await click('exam-intro');
+  await click('resume-exam');
   await click('ask-exam', '', owner);
   assert.equal(root.querySelector('#lid-confirm').hidden, false);
   assert.match(root.querySelector('#lid-confirm-text').textContent, /32 Aufgaben/);
   await click('finish-exam', '', owner);
   assert.equal(LiDStore.read().exam, null);
-  assert.match(root.innerHTML, /Falsche und offene Antworten/);
-  assert.match(root.innerHTML, /<strong>Deine Antwort<\/strong>/);
-  assert.match(root.innerHTML, /<strong>Richtige Antwort<\/strong>/);
+  assert.match(root.innerHTML, /class="lid-score"[^>]*>0<span>\/33</);
+  assert.doesNotMatch(root.innerHTML, /lid-en/, 'the Probetest result stays German only');
+  assert.match(root.innerHTML, /lid-option-wrong[^]*?Deine Antwort/);
+  assert.match(root.innerHTML, /lid-option-correct[^]*?Richtige Antwort/);
   assert.match(root.innerHTML, /class="lid-bookmark"[^>]+aria-pressed="true"/);
   const { completion } = LiDStore.read().rounds[0];
   assert.equal(completion.reason, 'submitted');
   assert(completion.elapsedMs < 3600000);
 
-  await click('profile');
-  assert.match(root.innerHTML, /0\/33 · Ergebnis ansehen/);
-  assert.match(root.innerHTML, /Offene Fehler<\/dt><dd>1/);
+  await click('home');
+  assert.match(root.innerHTML, /Probetest<\/strong>[^]*?class="lid-row-meta">0\/33</);
+  assert.match(root.innerHTML, /Fehler üben<\/strong>[^]*?class="lid-row-meta">1</);
+  await click('exam-intro');
   await click('show-result', exam.id);
-  assert.match(root.innerHTML, /Falsche und offene Antworten/);
+  assert.match(root.innerHTML, /Deine Antwort/);
   await click('review-result', exam.id);
   assert.equal(LiDStore.read().practice.items[0].questionId, exam.questionIds[0]);
-  LiDView.unmount();
   console.log('Mock exam and profile navigation tests passed');
 }
 
 async function testLiDBookmarks() {
   const { LiDLearning, LiDStore, LiDView } = t;
   const { root, click } = mountLiDForTest();
-  await click('saved');
-  assert.match(root.innerHTML, /auf das Lesezeichen/);
-  await click('home');
+  assert.match(root.innerHTML, /Gespeichert<\/strong>[^]*?class="lid-row-meta">0</, 'the saved list is always reachable');
   await click('start-practice', 'all');
   const { questionId } = LiDStore.read().practice.items[0];
   await click('toggle-bookmark', questionId);
   assert.equal(JSON.parse(store[LiDStore.key]).savedQuestionIds[0], questionId);
   assert.equal(LiDStore.read().rounds[0].attempts.length, 0, 'saving does not submit an answer');
 
-  const { lid: backup } = t.backupExportObj();
+  const backup = LiDStore.backup();
   assert.equal(backup.rounds.length, 1, 'an unanswered active round is backed up alongside the bookmark');
   assert.equal(backup.rounds[0].attempts.length, 0);
   delete store[LiDStore.key];
@@ -1210,14 +1193,14 @@ async function testLiDBookmarks() {
   assert.deepEqual([...LiDStore.read().savedQuestionIds], [questionId], 'bookmarks merge without duplicate or invalid IDs');
 
   await click('home');
+  assert.match(root.innerHTML, /Gespeichert<\/strong>[^]*?class="lid-row-meta">1</);
   await click('saved');
   assert(root.innerHTML.includes(LiDLearning.byId.get(questionId).prompt));
   let removed = false;
   await click('toggle-bookmark', questionId, null, { remove: () => { removed = true; } });
   assert.equal(removed, true);
   assert.equal(LiDStore.read().savedQuestionIds.length, 0);
-  assert.match(root.innerHTML, /auf das Lesezeichen/);
-  LiDView.unmount();
+  assert.match(root.innerHTML, /Keine gespeicherten Fragen/);
   console.log('Bookmark storage and navigation tests passed');
 }
 

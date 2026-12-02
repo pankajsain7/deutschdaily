@@ -59,6 +59,7 @@ def read_pdf(pdf: Path) -> tuple[str, list[dict[str, Any]]]:
             prompt = re.sub(r" Bild 1 Bild 2 Bild 3 Bild 4$", "", prompt)
             prompt, _, _credit = prompt.partition(" © ")
             prompt = prompt.removesuffix(" In Anlehnung an Bundeswahlordnung (BWO), Anlage 26")
+            prompt = re.sub(r"^\d+\. ", "", prompt)  # the PDF repeats the number in a few prompts (184, 206)
             if not prompt or len(options) != 4 or len(set(options)) != 4 or not all(options):
                 raise ValueError(f"{identifier}: Fragetext und vier eindeutige Antworten erwartet.")
             questions.append({"id": identifier, "page": page, "prompt": prompt, "options": options})

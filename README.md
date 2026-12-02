@@ -1,6 +1,9 @@
 # DeutschDaily
 
-DeutschDaily opens to **Leben in Deutschland**, with BAMF practice for Baden-Württemberg and a timed mock test. The earlier vocabulary, sentence, and course tools are still available through the [archive URL](DEDaily.html?view=archiv), along with their saved progress. The app runs directly from `DEDaily.html` without a build step or server.
+This repository holds two separate apps. Neither needs a build step or server.
+
+- **Leben in Deutschland** (`index.html`, served at `/`): BAMF practice for Baden-Württemberg and a timed mock test. Installable and offline-capable.
+- **DeutschDaily** (`DEDaily.html?view=today`): the earlier vocabulary, sentence, and course tools with their saved progress. Opening `DEDaily.html` without `?view=` forwards to Leben in Deutschland, so older links and installed apps keep working.
 
 ## Features
 
@@ -16,20 +19,13 @@ DeutschDaily opens to **Leben in Deutschland**, with BAMF practice for Baden-Wü
 - Learn more panels with grammar, variants, reuse ideas, likely replies, and active practice tasks
 - Formal and informal variants where `Sie` / `du` matters
 - Vocabulary-focused progress tab with review forecast, retention, and a "needs attention" list of repeatedly forgotten words
-- **Leben in Deutschland**: 310 official BAMF questions for Baden-Württemberg, adaptive practice, and a 60-minute mock test
 - Offline local progress storage with export/import backups
 - Responsive sidebar navigation with section grouping (Learn, Track)
 - Minimal SVG app logo for browser tabs and bookmarks
 
 ## Run Locally
 
-Open this file in a browser:
-
-```text
-DEDaily.html
-```
-
-The app loads these local files:
+Open `index.html` for Leben in Deutschland, or `DEDaily.html?view=today` for DeutschDaily. DeutschDaily loads these local files:
 
 ```text
 src/content.js
@@ -45,7 +41,11 @@ No install step is required.
 ## Project Structure
 
 ```text
-DEDaily.html              App shell and script/style includes
+index.html                Leben in Deutschland page
+src/lid-*.js              Leben in Deutschland catalog, logic, view, and iOS sync
+src/pwa.js, sw.js, manifest.json  Leben in Deutschland install, backup, and offline cache
+src/styles/lid.css, src/styles/pwa.css  Leben in Deutschland styles (standalone)
+DEDaily.html              DeutschDaily app shell and script/style includes
 resources/
   deutsch-a1-b1-kursplan.html  Interactive A1 → B1 Kursplan (48 units / 600 UE syllabus)
 src/content.js            Topics and sentence seed data
@@ -77,28 +77,31 @@ An older key may also exist:
 dd_clean_v1
 ```
 
-The Leben-in-Deutschland section saves progress in `dd_lid_v1`. The DeutschDaily JSON export includes its practice and test history. Active rounds resume in the same browser.
+Leben in Deutschland saves its progress separately in `dd_lid_v1` and has its own backup file under **⋯** (App und Sicherung). Older DeutschDaily backups that contain a `lid` section can be imported there. Active rounds resume in the same browser.
 
 ## Installieren und offline üben
 
-- **iPhone und iPad**. In Safari **Teilen** und **Zu Home-Bildschirm hinzufügen** wählen. Falls angezeigt, **Als Web-App öffnen** aktivieren und **Hinzufügen** antippen.
-- **Android**. **App installieren** auf der Startseite öffnet die Installationsabfrage von Chrome, sobald sie verfügbar ist. Bestätige die Abfrage, um das Symbol zum Startbildschirm hinzuzufügen.
-- Die installierte App einmal mit Internet öffnen. Unter **Offline-App** zeigt **Offline bereit**, dass alle 310 Fragen, Abbildungen und Übungsmodi einschließlich Probetest heruntergeladen wurden. Für Audio im Archiv braucht das Gerät offline eine installierte deutsche Systemstimme.
-- Mit aktivierter Synchronisierung verbindet **Zum Home-Bildschirm** den Lernstand in Safari mit einer anschließend hinzugefügten Web-App auf iOS oder iPadOS ab Version 17.2. Übungen, Lesezeichen und Probetests werden beim Öffnen und bei wiederhergestellter Verbindung synchronisiert. Änderungen werden zuerst lokal gespeichert.
-- Unter **Offline-App** lässt sich jederzeit eine Sicherungsdatei speichern oder wiederherstellen. Sie enthält auch pausierte Übungen und laufende Probetests mit ihrer ursprünglichen Frist.
+- **iPhone und iPad**. In Safari **Teilen** und **Zu Home-Bildschirm hinzufügen** wählen. Falls angezeigt, **Als Web-App öffnen** aktivieren und **Hinzufügen** antippen. Die Schritte stehen auch auf der Startseite unter **⋯** (App und Sicherung).
+- **Mac und PC**. Über das Browsermenü installieren, in Safari mit **Ablage** › **Zum Dock hinzufügen**.
+- **Android**. Im Chrome-Menü **App installieren** oder **Zum Startbildschirm hinzufügen** wählen.
+- Die installierte App einmal mit Internet öffnen. Dabei werden alle 310 Fragen, Abbildungen und Übungsmodi einschließlich Probetest automatisch für die Offline-Nutzung gespeichert.
+- Mit aktivierter Synchronisierung verbindet das Öffnen von **App und Sicherung** in Safari den Lernstand mit einer anschließend hinzugefügten Web-App auf iOS oder iPadOS ab Version 17.2. Übungen, Lesezeichen und Probetests werden beim Öffnen und bei wiederhergestellter Verbindung synchronisiert. Änderungen werden zuerst lokal gespeichert.
+- Unter **⋯** (App und Sicherung) lässt sich jederzeit eine Sicherungsdatei speichern oder wiederherstellen. Sie enthält auch pausierte Übungen und laufende Probetests mit ihrer ursprünglichen Frist.
 
-Zum Testen der Installation oder des Offline-Modus die App über HTTPS oder `http://localhost` öffnen, beispielsweise mit `python3 -m http.server 8000` und `http://localhost:8000/DEDaily.html`.
+Zum Testen der Installation oder des Offline-Modus die App über HTTPS oder `http://localhost` öffnen, beispielsweise mit `python3 -m http.server 8000` und `http://localhost:8000/`.
 
 Die Synchronisierung von „Leben in Deutschland“ benötigt eine Upstash-kompatible Redis-Datenbank. Setze serverseitig `KV_REST_API_URL`, `KV_REST_API_TOKEN` und `DEUTSCHDAILY_PROGRESS_SYNC=1`. Safari kopiert beim Anlegen der Web-App das Cookie des anonymen Profils. Bereits installierte iOS-Web-Apps haben ihr eigenes Profil. Synchronisierte Lernstände werden nach einem Jahr ohne Änderung aus Redis entfernt. Die lokal gespeicherten Lernstände bleiben verfügbar.
 
 ## Leben in Deutschland
 
-- **Alle Fragen üben** führt mit sofortiger Rückmeldung durch alle 310 Katalogfragen. Unter **Nach Themen üben** stehen die drei Bereiche des Orientierungskurses und die zehn Landesfragen für Baden-Württemberg zur Auswahl. Die Übersicht zeigt beantwortete Fragen und offene Fehler. Beim Wechsel bleibt die Position in jeder Runde gespeichert.
-- **Fehlertraining** wiederholt bis zu zehn offene Fehler aus Übungen und Probetests. In der Auswertung führt **Nur Fehler üben** zu den falschen Antworten des jeweiligen Tests, sofern keine Fehlerrunde läuft.
+- Eine Startseite: gelernte Fragen, **Tägliche Runde**, **Probetest**, **Fehler üben**, **Gespeichert**, die vier Themen und **Alle Fragen**. **Fehler üben** erscheint erst, wenn es dort etwas gibt.
+- **Tägliche Runde** übt zehn Fragen: zuerst fällige Wiederholungen (nach 1, 3, 7, 14 und 30 Tagen), dann neue Fragen.
+- **Themen** sind die drei Bereiche des Orientierungskurses und die zehn Landesfragen für Baden-Württemberg, jeweils mit Fortschritt. **Alle Fragen** führt der Reihe nach durch alle 310 Katalogfragen. Jede Runde merkt sich ihre Position; der Pfeil oben links führt zurück zur Startseite.
+- **Fehler üben** wiederholt bis zu zehn offene Fehler aus Übungen und Probetests. In der Auswertung führt **Fehler üben** zu den falschen Antworten der jeweiligen Runde, sofern keine Fehlerrunde läuft.
 - In jeder Übungsrunde erscheint jede Frage einmal. Falsche Antworten bleiben für spätere Fehlerrunden gespeichert.
-- **Probetest** zieht 30 allgemeine Aufgaben und drei Landesfragen. Für jede Aufgabe gibt es vier Optionen und eine richtige Antwort. Die Uhr läuft ab dem Start und der Test endet mit der Abgabe oder nach 60 Minuten. Die Auswertung zeigt falsche und offene Aufgaben mit Lösungen.
-- **Lernstand** zeigt Katalogabdeckung, Übungsgenauigkeit und bisherige Probetests mit Punktzahlen, Testergebnissen und Bearbeitungszeit, soweit sie gespeichert wurde.
+- **Probetest** zieht 30 allgemeine Aufgaben und drei Landesfragen. Für jede Aufgabe gibt es vier Optionen und eine richtige Antwort. Die Uhr läuft ab dem Start und der Test endet mit der Abgabe oder nach 60 Minuten. Die Auswertung zeigt falsche und offene Aufgaben mit Lösungen. Frühere Ergebnisse stehen auf der Probetest-Seite.
 - Das Lesezeichen an einer Frage legt sie unter **Gespeichert** ab. Dort lassen sich die Antwortmöglichkeiten und die Lösung nachlesen.
+- **EN** blendet beim Üben und unter **Gespeichert** eine kleine englische Übersetzung unter Frage und Antworten ein. Im Probetest gibt es keine Übersetzung.
 
 ### Quellen und Katalogpflege
 
@@ -117,6 +120,8 @@ node scripts/logic-tests.js
 ```
 
 Die Änderungen am Katalog, alle neu zugeordneten Lösungen und die Abbildungen vor der Veröffentlichung prüfen. Bei einem neuen Katalogstand die URL und Cache-Versionen in der App und im Service Worker aktualisieren. Aufgaben-IDs bleiben bestehen. Ändert sich der Inhalt, wird die Aufgabe erneut fällig.
+
+Die inoffiziellen englischen Übersetzungen in `src/lid-english.js` gehören über `rev` zu einer bestimmten Fassung jeder Aufgabe. Ändert sich eine Aufgabe, blendet die App die alte Übersetzung aus und `scripts/validate.js` meldet sie, bis sie neu übersetzt ist.
 
 ## Validate
 

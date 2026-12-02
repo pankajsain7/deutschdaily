@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f1ea">
+  <meta name="description" content="Leben in Deutschland üben. 310 BAMF-Fragen für Baden-Württemberg und ein Probetest mit 33 Fragen.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Leben in DE">
+  <title>Leben in Deutschland</title>
+  <link rel="icon" href="src/assets/logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="src/assets/icon-180.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="src/styles/lid.css?v=solo-2">
+  <link rel="stylesheet" href="src/styles/pwa.css?v=solo-1">
+</head>
+
+<body>
+  <main id="root" class="lid-app"></main>
+
+  <dialog id="app-install-dialog" class="lid-install-dialog" aria-labelledby="app-install-heading">
+    <div class="lid-install-header">
+      <h2 id="app-install-heading">App und Sicherung</h2>
+      <form method="dialog"><button type="submit" class="lid-button lid-install-close" aria-label="Schließen" autofocus>×</button></form>
+    </div>
+    <div id="app-install-guide" class="lid-install-section">
+      <p id="app-install-steps"></p>
+    </div>
+    <p id="app-sync-status" class="lid-offline-status" role="status" hidden></p>
+    <section class="lid-install-section" aria-labelledby="app-backup-heading">
+      <h3 id="app-backup-heading">Lernstand sichern</h3>
+      <p>Mit einer Sicherung kannst du deinen Lernstand wiederherstellen.</p>
+      <div class="lid-install-actions">
+        <button id="app-backup-export" class="lid-button" type="button">Sicherung speichern</button>
+        <button id="app-backup-import" class="lid-button" type="button">Sicherung importieren</button>
+        <input id="app-backup-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="app-backup-error" class="lid-warning" role="alert" hidden></p>
+    </section>
+  </dialog>
+
+  <script src="src/lid-catalog.js?v=20261202"></script>
+  <script src="src/lid-english.js?v=1"></script>
+  <script src="src/lid-learning.js?v=solo-1"></script>
+  <script src="src/lid-view.js?v=solo-2"></script>
+  <script src="src/lid-sync.js?v=1"></script>
+  <script src="src/pwa.js?v=solo-1"></script>
+  <script>LiDView.mount(document.getElementById('root'));</script>
+</body>
+
+</html>
