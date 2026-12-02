@@ -47,7 +47,7 @@ for (const [page, [source, scripts]] of Object.entries(expectedScripts)) {
     const escaped = script.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     record(new RegExp(`src="${escaped}(?:\\?[^"]*)?"`).test(source), `${page} missing ${script}`);
   }
-  record(/rel="icon" href="src\/assets\/logo\.svg" type="image\/svg\+xml"/.test(source), `${page} missing SVG favicon`);
+  record(/rel="icon" href="src\/assets\/(?:lid-)?logo\.svg" type="image\/svg\+xml"/.test(source), `${page} missing SVG favicon`);
 }
 record(!/(?:src|href)="(?:src\/(?:lid-|pwa\.js|styles\/lid\.css)|manifest\.json)/.test(html), 'DEDaily.html must not load Leben in Deutschland');
 record(!/lid\.css/.test(read('src/styles.css')), 'src/styles.css must not import Leben in Deutschland styles');

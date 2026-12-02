@@ -54,7 +54,8 @@ src/frequency-dictionary-data.js  2,525-word frequency dictionary data
 src/frequency-dictionary.json     Parsed frequency dictionary (JSON, generated)
 src/storage.js            Local storage, daily queue, history, and SRS
 src/app.js                Rendering, navigation, practice, TTS, import/export
-src/assets/logo.svg       Minimal app logo and favicon
+src/assets/logo.svg       Minimal app logo and favicon (DeutschDaily)
+src/assets/lid-logo.svg   LiD logo and favicon; icon-*.png are rendered from it
 src/styles.css            CSS import index
 src/styles/               Split CSS files by app area
 scripts/validate.js       Static validation for content and app wiring
