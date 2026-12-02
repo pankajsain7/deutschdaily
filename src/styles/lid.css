@@ -90,6 +90,12 @@ body {
   letter-spacing: -0.01em;
 }
 
+.lid-logo {
+  display: block;
+  width: auto;
+  height: 28px;
+}
+
 .lid h2 {
   margin-top: 32px;
   color: var(--text-2);
@@ -413,6 +419,23 @@ body {
   width: 18px;
   height: 18px;
   color: var(--border-strong);
+}
+
+.lid-row-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 20px;
+}
+
+/* Topic rows have a progress bar below the label; keep the icon with the label. */
+.lid-row:has(.lid-coverage) .lid-row-icon {
+  align-self: flex-start;
 }
 
 /* Question */

@@ -7,6 +7,10 @@ const LiDView = (() => {
   const svg = body => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true" focusable="false">${body}</svg>`;
   const checkIcon = svg('<polyline points="20 6 9 17 4 12"/>');
   const clockIcon = svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/>');
+  const logo = `<svg class="lid-logo" viewBox="8 17 46 30" aria-hidden="true" focusable="false">
+    <path d="M12 21v22h9M28.5 31v12M36 21h3a11 11 0 0 1 0 22h-3z" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="28.5" cy="21.5" r="3.4" fill="var(--lid-gold)"/>
+  </svg>`;
 
   let root;
   let active = false;
@@ -53,9 +57,21 @@ const LiDView = (() => {
   const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
   const bar = (value, max) => `<progress class="lid-coverage" value="${value}" max="${max}" aria-hidden="true"></progress>`;
 
-  /** @param {{ action: string, value?: string, label: string, note?: string, meta?: string | number, extra?: string }} row */
-  function row({ action, value = '', label, note = '', meta = '', extra = '' }) {
+  const icons = {
+    exam: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/>',
+    errors: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5"/><path d="M3.5 3.5v5h5"/>',
+    saved: '<path d="M6 4h12v16l-6-4-6 4z"/>',
+    politics: '<path d="M4 9.5h16L12 4z"/><path d="M6.5 9.5V18M10 9.5V18M14 9.5V18M17.5 9.5V18M4 20.5h16"/>',
+    history: '<path d="M3 5h5.5A3.5 3.5 0 0 1 12 8.5V20a2.5 2.5 0 0 0-2.5-2.5H3zM21 5h-5.5A3.5 3.5 0 0 0 12 8.5V20a2.5 2.5 0 0 1 2.5-2.5H21z"/>',
+    society: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M17.5 14.5A6 6 0 0 1 21 20"/>',
+    state: '<path d="M12 21s-7-6-7-11.5a7 7 0 0 1 14 0C19 15 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    all: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.5"/>',
+  };
+
+  /** @param {{ action: string, value?: string, label: string, note?: string, meta?: string | number, extra?: string, icon?: string }} row */
+  function row({ action, value = '', label, note = '', meta = '', extra = '', icon = '' }) {
     return `<li><button type="button" class="lid-row" data-lid-action="${action}" data-value="${value}">
+      ${icon && `<span class="lid-row-icon">${svg(icons[icon])}</span>`}
       <span class="lid-row-text"><strong>${escapeHtml(label)}</strong>${note && `<span class="lid-row-note">${escapeHtml(note)}</span>`}${extra}</span>
       ${meta === '' ? '' : `<span class="lid-row-meta">${escapeHtml(meta)}</span>`}
       ${svg(chevron)}
@@ -87,7 +103,7 @@ const LiDView = (() => {
 
     return `
       <header class="lid-top">
-        <h1 id="lid-heading" tabindex="-1">Leben in Deutschland</h1>
+        <h1 id="lid-heading" tabindex="-1">${logo}<span class="sr-only">LiD</span></h1>
         <button type="button" class="lid-icon lid-app-options" data-app-options aria-haspopup="dialog" aria-label="App und Sicherung" title="App und Sicherung">
           ${svg('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>')}
         </button>
@@ -99,16 +115,16 @@ const LiDView = (() => {
         <span>${escapeHtml(dailyNote || 'Heute nichts fällig')}</span>
       </button>
       <ul class="lid-list">
-        ${row({ label: 'Probetest', action: 'exam-intro', meta: data.exam ? 'läuft' : last ? `${last.report.correct}/${examSize}` : '' })}
-        ${errors || LiDLearning.findPractice(data, 'errors') ? row({ label: 'Fehler üben', action: 'start-practice', value: 'errors', meta: errors || '' }) : ''}
-        ${row({ label: 'Gespeichert', action: 'saved', meta: saved })}
+        ${row({ label: 'Probetest', action: 'exam-intro', icon: 'exam', meta: data.exam ? 'läuft' : last ? `${last.report.correct}/${examSize}` : '' })}
+        ${errors || LiDLearning.findPractice(data, 'errors') ? row({ label: 'Fehler üben', action: 'start-practice', value: 'errors', icon: 'errors', meta: errors || '' }) : ''}
+        ${row({ label: 'Gespeichert', action: 'saved', icon: 'saved', meta: saved })}
       </ul>
       <h2>Themen</h2>
       <ul class="lid-list">
+        ${row({ label: 'Alle Fragen', action: 'start-practice', value: 'all', icon: 'all', meta: total })}
         ${LiDLearning.topicProgress(data).map(({ mode, label, total: count, answered }) => row({
-          label, action: 'start-practice', value: mode, meta: `${answered}/${count}`, extra: bar(answered, count),
+          label, action: 'start-practice', value: mode, icon: mode, meta: `${answered}/${count}`, extra: bar(answered, count),
         })).join('')}
-        ${row({ label: 'Alle Fragen', action: 'start-practice', value: 'all', meta: total })}
       </ul>`;
   }
 
@@ -299,7 +315,7 @@ const LiDView = (() => {
     const data = LiDStore.read();
     const warning = LiDStore.warning();
     let content;
-    if (!LiDLearning.ready) content = '<h1 id="lid-heading" tabindex="-1">Leben in Deutschland</h1><p>Der Fragenkatalog konnte nicht geladen werden.</p>';
+    if (!LiDLearning.ready) content = '<h1 id="lid-heading" tabindex="-1">LiD</h1><p>Der Fragenkatalog konnte nicht geladen werden.</p>';
     else if (screen === 'practice' && data.practice) content = renderPractice(data);
     else if (screen === 'exam' && data.exam) content = renderExam(data);
     else if (screen === 'exam-intro') content = renderExamIntro(data);
