@@ -38,6 +38,8 @@ function precache(cache, paths) {
 }
 
 self.addEventListener('install', event => {
+  // Take over right away; otherwise installed apps keep the old version until every window closes.
+  self.skipWaiting();
   event.waitUntil(caches.open(CACHE_VERSION).then(cache => precache(cache, APP_SHELL)));
 });
 

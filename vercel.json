@@ -1,0 +1,16 @@
+{
+  "redirects": [
+    {
+      "source": "/DEDaily.html",
+      "missing": [{ "type": "query", "key": "view" }, { "type": "query", "key": "mode" }],
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/DEDaily.html",
+      "has": [{ "type": "query", "key": "view", "value": "leben-in-deutschland" }],
+      "destination": "/",
+      "permanent": false
+    }
+  ]
+}
