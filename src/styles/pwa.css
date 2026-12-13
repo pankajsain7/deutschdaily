@@ -60,7 +60,7 @@
   color: var(--text-2);
 }
 
-.lid-install-section {
+.lid-install-section:not([hidden]) {
   display: grid;
   gap: 8px;
   margin-top: 16px;

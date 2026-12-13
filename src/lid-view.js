@@ -23,6 +23,13 @@ const LiDView = (() => {
   let showEnglish = false;
   try { showEnglish = localStorage.getItem(englishKey) === '1'; } catch {}
 
+  const promptCounts = new Map();
+  for (const { prompt } of LiDLearning.questions) promptCounts.set(prompt, (promptCounts.get(prompt) ?? 0) + 1);
+  const deferredSolution = '<p class="lid-sub">Lösung nach dem Probetest verfügbar.</p>';
+
+  /** @param {LiDData} data @param {string} questionId */
+  const inExam = (data, questionId) => data.exam?.questionIds.includes(questionId) ?? false;
+
   // A translation only counts while it was written for the current German wording.
   function english(question) {
     const text = typeof LID_ENGLISH === 'undefined' ? null : LID_ENGLISH[question.id];
@@ -128,21 +135,29 @@ const LiDView = (() => {
       </ul>`;
   }
 
+  /** @param {LiDData} data @param {typeof LiDLearning.questions[number]} question */
+  function savedQuestion(data, question) {
+    const number = promptCounts.get(question.prompt) > 1 ? `${Number(question.id.slice(3))}. ` : '';
+    const prompt = number + escapeHtml(question.prompt);
+    const content = inExam(data, question.id)
+      ? `<div><p class="lid-prompt">${prompt}</p>${deferredSolution}</div>`
+      : `<details>
+          <summary>${prompt}${englishLine(english(question)?.q)}</summary>
+          ${figures(question)}
+          ${options(question, null, 'checked')}
+        </details>`;
+    return `<li class="lid-bookmark-row">${content}${bookmarkButton(question.id, true)}</li>`;
+  }
+
   /** @param {LiDData} data */
   function renderSaved(data) {
     const questions = data.savedQuestionIds.map(id => LiDLearning.byId.get(id)).filter(Boolean);
+    const canTranslate = questions.some(question => !inExam(data, question.id) && english(question));
     return `
-      <div class="lid-bar">${backButton()}${questions.length ? englishButton() : ''}</div>
+      <div class="lid-bar">${backButton()}${canTranslate ? englishButton() : ''}</div>
       <h1 id="lid-heading" tabindex="-1">Gespeichert</h1>
-      ${questions.length ? `<ul class="lid-saved-list">${questions.map(question => `
-        <li class="lid-bookmark-row">
-          <details>
-            <summary>${escapeHtml(question.prompt)}${englishLine(english(question)?.q)}</summary>
-            ${figures(question)}
-            ${options(question, null, 'checked')}
-          </details>
-          ${bookmarkButton(question.id, true)}
-        </li>`).join('')}</ul>` : '<p class="lid-sub">Keine gespeicherten Fragen. Tippe bei einer Frage oben rechts auf das Lesezeichen, um sie hier abzulegen.</p>'}`;
+      ${questions.length ? `<ul class="lid-saved-list">${questions.map(question => savedQuestion(data, question)).join('')}</ul>`
+        : '<p class="lid-sub">Keine gespeicherten Fragen. Tippe bei einer Frage oben rechts auf das Lesezeichen, um sie hier abzulegen.</p>'}`;
   }
 
   function figures(question) {
@@ -170,12 +185,13 @@ const LiDView = (() => {
   function options(question, choice, mode) {
     const en = mode === 'exam' ? null : english(question)?.o;
     return `<div class="lid-options">${question.options.map((label, index) => {
-      if (mode === 'practice') return `<button type="submit" class="lid-option" name="lid-choice" value="${index}"><span>${escapeHtml(label)}${englishLine(en?.[index])}</span></button>`;
+      const translation = en?.[index] === label ? '' : en?.[index];
+      if (mode === 'practice') return `<button type="submit" class="lid-option" name="lid-choice" value="${index}"><span>${escapeHtml(label)}${englishLine(translation)}</span></button>`;
       if (mode === 'exam') return `<label class="lid-option">
         <input type="radio" name="lid-choice" value="${index}"${index === choice ? ' checked' : ''}>
         <span>${escapeHtml(label)}</span>
       </label>`;
-      return checkedOption(label, index === question.answer ? 'correct' : index === choice ? 'wrong' : '', en?.[index]);
+      return checkedOption(label, index === question.answer ? 'correct' : index === choice ? 'wrong' : '', translation);
     }).join('')}</div>`;
   }
 
@@ -190,6 +206,13 @@ const LiDView = (() => {
 
   function renderPractice(data) {
     const { id, index, items } = data.practice;
+    if (inExam(data, items[index].questionId)) {
+      return `
+        <div class="lid-bar">${backButton()}</div>
+        <h1 id="lid-heading" tabindex="-1">Diese Frage gehört zum laufenden Probetest.</h1>
+        <p class="lid-sub">Nach dem Test kannst du hier weiterüben.</p>
+        <div class="lid-actions">${button('Probetest fortsetzen', 'resume-exam', { primary: true })}</div>`;
+    }
     const round = data.rounds.find(item => item.id === id);
     const question = LiDLearning.byId.get(items[index].questionId);
     const answer = round.attempts[index];
@@ -222,7 +245,7 @@ const LiDView = (() => {
     return `
       <div class="lid-bar">${backButton()}</div>
       <h1 id="lid-heading" tabindex="-1">Probetest</h1>
-      <p class="lid-sub">${examSize} Fragen · ${examRules.minutes} Minuten · bestanden ab ${examRules.citizenship}</p>
+      <p class="lid-sub">${examSize} Fragen · ${examRules.minutes} Minuten · Orientierungskurs ab ${examRules.orientation} · Einbürgerung ab ${examRules.citizenship}</p>
       <div class="lid-actions">
         ${data.exam ? button(`Fortsetzen · ${answerCountText(data.exam)}`, 'resume-exam', { primary: true })
           : button('Starten', 'start-exam', { primary: true })}
@@ -269,7 +292,8 @@ const LiDView = (() => {
       </div>`;
   }
 
-  function corrections(round, savedQuestionIds) {
+  /** @param {LiDRound} round @param {LiDData} data */
+  function corrections(round, data) {
     const items = [...round.attempts.filter(item => !item.correct),
       ...round.completion.unanswered.map(questionId => ({ questionId, choice: null }))];
     if (!items.length) return '';
@@ -280,16 +304,18 @@ const LiDView = (() => {
       if (!question) return '';
       const position = positions.get(item.questionId);
       const old = item.revision && item.revision !== question.revision;
+      const solution = inExam(data, item.questionId) ? deferredSolution : `
+        ${old ? '<p class="lid-sub">Frage seitdem geändert.</p>' : figures(question)}
+        <div class="lid-options">
+          ${old || item.choice === null ? '' : checkedOption(question.options[item.choice], 'wrong')}
+          ${checkedOption(question.options[question.answer], 'correct')}
+        </div>`;
       return `<li class="lid-bookmark-row">
         <div>
           <p class="lid-prompt">${position ? `${position}. ` : ''}${escapeHtml(question.prompt)}</p>
-          ${old ? '<p class="lid-sub">Frage seitdem geändert.</p>' : figures(question)}
-          <div class="lid-options">
-            ${old || item.choice === null ? '' : checkedOption(question.options[item.choice], 'wrong')}
-            ${checkedOption(question.options[question.answer], 'correct')}
-          </div>
+          ${solution}
         </div>
-        ${bookmarkButton(question.id, savedQuestionIds.includes(question.id))}
+        ${bookmarkButton(question.id, data.savedQuestionIds.includes(question.id))}
       </li>`;
     }).join('')}</ul>`;
   }
@@ -307,7 +333,7 @@ const LiDView = (() => {
           : button(`Fehler üben (${missed})`, 'review-result', { primary: true, value: round.id })}
         ${button('Fertig', 'home', { primary: !missed })}
       </div>
-      ${report ? corrections(round, data.savedQuestionIds) : ''}`;
+      ${report ? corrections(round, data) : ''}`;
   }
 
   function paint(focus = '') {
@@ -355,7 +381,7 @@ const LiDView = (() => {
       const data = await LiDStore.update(current => LiDLearning.finishExam(current, id));
       if (data.rounds.some(round => round.id === id && round.completion)) {
         if (screen === 'exam' || (timed && screen === 'home')) display('result', id);
-        else if (screen === 'exam-intro') paint();
+        else if (screen !== 'practice' || root.querySelector('[data-lid-action="resume-exam"]')) paint();
       }
     } finally {
       finishing = false;
@@ -434,8 +460,10 @@ const LiDView = (() => {
         if (row) {
           const neighbor = (row.nextElementSibling || row.previousElementSibling)?.querySelector('.lid-bookmark');
           row.remove();
-          if (neighbor) neighbor.focus();
-          else paint('#lid-heading');
+          if (neighbor) {
+            neighbor.focus();
+            if (!root.querySelector('summary .lid-en')) root.querySelector('.lid-en-toggle')?.remove();
+          } else paint('#lid-heading');
         } else {
           trigger.setAttribute('aria-pressed', String(saved));
           trigger.title = bookmarkTitle(saved);
@@ -494,13 +522,20 @@ const LiDView = (() => {
     if (choice?.name !== 'lid-choice' || pending) return;
     pending = true;
     try {
-      const data = await LiDStore.update(current => LiDLearning.checkPractice(
-        current, form.dataset.lidRound, Number(form.dataset.index), Number(choice.value),
-      ));
-      if (screen === 'practice') {
-        if (data.practice) paint('[data-lid-action="next-practice"]');
-        else display('home');
-      }
+      const index = Number(form.dataset.index);
+      const data = await LiDStore.update(current => {
+        const item = current.practice?.items[index];
+        if (item && inExam(current, item.questionId)) return current;
+        return LiDLearning.checkPractice(current, form.dataset.lidRound, index, Number(choice.value));
+      });
+      if (screen !== 'practice') return;
+      if (!data.practice) return display('home');
+      paint();
+      const next = root.querySelector('[data-lid-action="next-practice"]');
+      next?.focus({ preventScroll: true });
+      // Show both when they fit. On shorter screens the correction takes priority.
+      next?.scrollIntoView({ block: 'nearest' });
+      root.querySelector('.lid-option-correct')?.scrollIntoView({ block: 'nearest' });
     } catch (error) {
       showError('Die Antwort konnte nicht verarbeitet werden. Versuche es erneut.');
     } finally {

@@ -1,8 +1,8 @@
 // Generated from the official BAMF catalog and Online-Testcenter. See scripts/import-lid-catalog.py.
 const LID_SOURCE = {
   "edition": "07.05.2025",
-  "verified": "2026-11-20",
-  "revision": "a7051f6b8a42b03bfbcc82db3fe29aed84088e54b134b5e3fade30ede17a3c72",
+  "verified": "2026-12-13",
+  "revision": "79eceef70ff7d3efb039561e9470e5dfc02cd33180ae98ad75c7834189851a29",
   "pdf": "https://www.bamf.de/SharedDocs/Anlagen/DE/Integration/Einbuergerung/gesamtfragenkatalog-lebenindeutschland.pdf?__blob=publicationFile&v=22",
   "testCenter": "https://oet.bamf.de/ords/oetut/f?p=534:1:0:::::",
   "regulation": "https://www.gesetze-im-internet.de/einbtestv/anlage_1.html"
@@ -224,7 +224,7 @@ const LID_QUESTIONS = [
   {"id": "de-213", "page": 79, "prompt": "Wie viele Einwohner hat Deutschland?", "options": ["70 Millionen", "78 Millionen", "84 Millionen", "90 Millionen"], "answer": 2, "revision": "dd9ccd3a4258410e"},
   {"id": "de-214", "page": 80, "prompt": "Welche Farben hat die deutsche Flagge?", "options": ["schwarz-rot-gold", "rot-weiß-schwarz", "schwarz-rot-grün", "schwarz-gelb-rot"], "answer": 0, "revision": "56ef5d2627bedcdb"},
   {"id": "de-215", "page": 80, "prompt": "Wer wird als \"Kanzler der Deutschen Einheit\" bezeichnet?", "options": ["Gerhard Schröder", "Helmut Kohl", "Konrad Adenauer", "Helmut Schmidt"], "answer": 1, "revision": "94b8460354fd1800"},
-  {"id": "de-216", "page": 81, "prompt": "Welches Symbol ist im Plenarsaal des Deutschen Bundestages zu sehen?", "options": ["der Bundesadler", "die Fahne der Stadt Berlin", "der Reichsadler", "die Reichskrone"], "answer": 0, "figures": [{"file": "de-216.jpg", "alt": "Blick in den Plenarsaal mit halbrunden Sitzreihen. An der Stirnseite hängt ein Wappentier mit ausgebreiteten Flügeln."}], "revision": "07c512363e315afc"},
+  {"id": "de-216", "page": 81, "prompt": "Welches Symbol ist im Plenarsaal des Deutschen Bundestages zu sehen?", "options": ["der Bundesadler", "die Fahne der Stadt Berlin", "der Reichsadler", "die Reichskrone"], "answer": 0, "figures": [{"file": "de-216.jpg", "alt": "Blick in den Plenarsaal mit halbrunden Sitzreihen. An der Stirnseite hängt ein Wappentier mit ausgebreiteten Flügeln."}], "revision": "6c669ce7e77b2861"},
   {"id": "de-217", "page": 81, "prompt": "In welchem Zeitraum gab es die Deutsche Demokratische Republik (DDR)?", "options": ["1919 bis 1927", "1933 bis 1945", "1945 bis 1961", "1949 bis 1990"], "answer": 3, "revision": "a8aebd735fd94a4f"},
   {"id": "de-218", "page": 82, "prompt": "Wie viele Bundesländer kamen bei der Wiedervereinigung 1990 zur Bundesrepublik Deutschland hinzu?", "options": ["4", "5", "6", "7"], "answer": 1, "revision": "16685617275f185d"},
   {"id": "de-219", "page": 82, "prompt": "Die Bundesrepublik Deutschland hat die Grenzen von heute seit …", "options": ["1933", "1949", "1971", "1990"], "answer": 3, "revision": "ecfcd0b92e16b232"},

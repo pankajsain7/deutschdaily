@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { createHash } = require('node:crypto');
 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -62,14 +63,14 @@ const source = [
   read('src/frequency-dictionary-data.js'),
   read('src/lid-catalog.js'),
   read('src/lid-english.js'),
-  'globalThis.__dd = { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_QUESTIONS, LID_ENGLISH };'
+  'globalThis.__dd = { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_SOURCE, LID_QUESTIONS, LID_ENGLISH };'
 ].join('\n');
 
 const sandbox = { console };
 vm.createContext(sandbox);
 vm.runInContext(source, sandbox, { filename: 'validate-content.vm.js' });
 
-const { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_QUESTIONS, LID_ENGLISH } = sandbox.__dd;
+const { TOPICS, SENTENCE_SEEDS, SENTENCES, FREQUENCY_DICTIONARY, LID_SOURCE, LID_QUESTIONS, LID_ENGLISH } = sandbox.__dd;
 
 try {
   const manifest = JSON.parse(read('manifest.json'));
@@ -122,6 +123,24 @@ const expectedLiDIds = [
   ...Array.from({ length: 300 }, (_, i) => `de-${String(i + 1).padStart(3, '0')}`),
   ...Array.from({ length: 10 }, (_, i) => `bw-${String(i + 1).padStart(2, '0')}`),
 ];
+// Independent BAMF Testcenter check, 2026-12-13. Each line is 50 general questions, then 10 BW.
+const verifiedAnswers = [
+  'DBACCDABCDACDBBADAADACDCABBCBBBCACBADBDBABBBAAACBB',
+  'CADDABDBDBDBBDDADDCDDDACADDCDCDDCCCABACACDDBBDABAA',
+  'BABDDDBBBCDBABCDCDCCAACCBACACACBBADBCCBAABABADBDCB',
+  'BCDBCCAAABADCCADDDCADDCBBCBDBCBCBAABDDCDBACABAACBC',
+  'BBBBABCCDBBCCABADBDDADCBDBBCDADCADCDBBBCBCAADBBBBB',
+  'DAADCDBBBDBAAADDADCCBDDBDDDACCBBBBDACBCBACCABCDABA',
+  'ABCBBCBBDD',
+].join('');
+/** @param {string | Buffer} value */
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+// Match json.dumps(..., ensure_ascii=False) in import-lid-catalog.py, including array separators.
+/** @param {string | number | unknown[]} value @returns {string} */
+function revisionJson(value) {
+  return Array.isArray(value) ? '[' + value.map(revisionJson).join(', ') + ']' : JSON.stringify(value);
+}
+record(verifiedAnswers.length === expectedLiDIds.length, 'incomplete LiD answer reference');
 record(LID_QUESTIONS.length === expectedLiDIds.length, 'expected 310 LiD questions');
 record(LID_QUESTIONS.filter(question => question.figures?.length).length === 13, 'expected 13 LiD questions with figures');
 for (const [index, question] of LID_QUESTIONS.entries()) {
@@ -129,15 +148,24 @@ for (const [index, question] of LID_QUESTIONS.entries()) {
   record(Boolean(question.prompt.trim()) && question.options.length === 4 && question.options.every(option => option.trim())
     && new Set(question.options).size === 4, `invalid question or choices for ${question.id}`);
   record(Number.isInteger(question.answer) && question.answer >= 0 && question.answer < 4, `invalid solution for ${question.id}`);
-  record(/^[0-9a-f]{16}$/.test(question.revision), `missing content revision for ${question.id}`);
+  record('ABCD'[question.answer] === verifiedAnswers[index], `BAMF answer mismatch for ${question.id}`);
+  const content = [question.prompt, question.options, question.answer];
   for (const figure of question.figures || []) {
-    record(Boolean(figure.alt.trim()) && fs.existsSync(path.join(root, 'src/assets/lid', figure.file)),
-      `missing figure or description for ${question.id}`);
+    const file = path.join(root, 'src/assets/lid', figure.file);
+    if (!fs.existsSync(file)) {
+      errors.push(`missing figure for ${question.id}: ${figure.file}`);
+      continue;
+    }
+    record(Boolean(figure.alt.trim()), `missing figure description for ${question.id}`);
+    content.push(sha256(fs.readFileSync(file)));
   }
+  record(sha256(revisionJson(content)).slice(0, 16) === question.revision, `stale content revision for ${question.id}`);
   const en = LID_ENGLISH[question.id];
-  record(en?.rev === question.revision && Boolean(en.q.trim()) && en.o.length === 4 && en.o.every(option => option.trim()),
+  record(en?.rev === question.revision && Boolean(en?.q?.trim()) && Array.isArray(en?.o) && en.o.length === 4
+    && en.o.every(option => typeof option === 'string' && option.trim()) && new Set(en.o.map(uniqueNormalized)).size === 4,
     `English translation missing or outdated for ${question.id}`);
 }
+record(sha256(LID_QUESTIONS.map(q => q.revision).join('')) === LID_SOURCE.revision, 'stale LiD catalog revision');
 record(Object.keys(LID_ENGLISH).length === LID_QUESTIONS.length, 'English translations for unknown LiD questions');
 
 for (const [topicId, expected] of Object.entries(topicTargets)) {

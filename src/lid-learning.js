@@ -31,6 +31,20 @@ const LiDLearning = (() => {
   const stateIds = questions.filter(question => question.id.startsWith('bw-')).map(question => question.id);
   const generalIds = questions.filter(question => question.id.startsWith('de-')).map(question => question.id);
   const edition = typeof LID_SOURCE === 'undefined' ? '' : LID_SOURCE.revision;
+  // These releases have identical answer choices, order and keys. Unknown releases must
+  // still invalidate active rounds because a saved choice is an index, not answer text.
+  const compatibleEditions = new Set([
+    '02f447beb5f999844b5bef1c3f5ee04c2e7e5079b5b1ef31ca5b9c8972fa6967',
+    'a7051f6b8a42b03bfbcc82db3fe29aed84088e54b134b5e3fade30ede17a3c72',
+    '79eceef70ff7d3efb039561e9470e5dfc02cd33180ae98ad75c7834189851a29',
+  ]);
+  const canResume = saved => saved === edition || (compatibleEditions.has(edition) && compatibleEditions.has(saved));
+  // Duplicate numbers removed from 184/206, higher resolution photo for 216.
+  const previousRevisions = new Map([
+    ['de-184', '67a76cd5e140463c'],
+    ['de-206', 'e8305f586e3c710a'],
+    ['de-216', '07c512363e315afc'],
+  ]);
   const ready = !!edition && generalIds.length === 300 && stateIds.length === 10 && byId.size === 310;
   const topics = /** @type {const} */ ([
     { mode: 'politics', label: 'Politik in der Demokratie' },
@@ -98,10 +112,11 @@ const LiDLearning = (() => {
       const key = item.questionId + (item.retry ? '/retry' : '');
       if (!day || seen.has(key)) return null;
       seen.add(key);
-      attempts.push({
-        questionId: item.questionId, revision: item.revision, choice: item.choice,
-        correct: item.correct, at: item.at, day, retry: item.retry,
-      });
+      const question = byId.get(item.questionId);
+      const revision = question && compatibleEditions.has(edition) && previousRevisions.get(item.questionId) === item.revision
+        ? question.revision : item.revision;
+      const correct = question?.revision === revision ? item.choice === question.answer : item.correct;
+      attempts.push({ questionId: item.questionId, revision, choice: item.choice, correct, at: item.at, day, retry: item.retry });
     }
     let completion = null;
     if (raw.completion != null) {
@@ -126,13 +141,31 @@ const LiDLearning = (() => {
       && ids.filter(id => id.startsWith('bw-')).length === examRules.state;
   }
 
+  /** @param {LiDRound} current @param {LiDRound} candidate @returns {LiDRound} */
+  function mergeRound(current, candidate) {
+    if (current.mode !== candidate.mode) return current;
+    if (!!current.completion !== !!candidate.completion) return current.completion ? current : candidate;
+    if (current.mode === 'exam') return current;
+    const [longer, shorter] = current.attempts.length >= candidate.attempts.length
+      ? [current, candidate] : [candidate, current];
+    // Two devices can answer the same question offline. Break timestamp ties by
+    // option index so exchanging the two copies leads to the same selection.
+    const attempts = longer.attempts.map((answer, i) => {
+      const other = shorter.attempts[i];
+      if (!other || answer.questionId !== other.questionId || answer.retry !== other.retry
+        || answer.revision !== other.revision) return answer;
+      return other.at > answer.at || (other.at === answer.at && other.choice > answer.choice) ? other : answer;
+    });
+    const completion = (candidate.completion?.at ?? 0) > (current.completion?.at ?? 0) ? candidate.completion : current.completion;
+    return { ...longer, attempts, completion };
+  }
+
+  /** @param {LiDRound[]} existing @param {LiDRound[]} incoming */
   function mergeRounds(existing, incoming) {
     const byRound = new Map(existing.map(round => [round.id, round]));
     for (const candidate of incoming) {
       const current = byRound.get(candidate.id);
-      if (!current || (!current.completion && (candidate.completion || candidate.attempts.length > current.attempts.length))) {
-        byRound.set(candidate.id, candidate);
-      }
+      byRound.set(candidate.id, current ? mergeRound(current, candidate) : candidate);
     }
     return [...byRound.values()];
   }
@@ -159,7 +192,7 @@ const LiDLearning = (() => {
   }
 
   function readPractice(raw, rounds) {
-    if (!raw || raw.edition !== edition || !Array.isArray(raw.items)
+    if (!raw || !canResume(raw.edition) || !Array.isArray(raw.items)
       || !validActiveIndex(raw.index, raw.items.length)) return null;
     const round = rounds.find(item => item.id === raw.id && !item.completion && item.mode !== 'exam');
     if (!round || raw.items.length > practiceLimits[round.mode]
@@ -182,7 +215,7 @@ const LiDLearning = (() => {
   }
 
   function readExam(raw, rounds) {
-    if (!raw || raw.edition !== edition || !validTimestamp(raw.deadline)
+    if (!raw || !canResume(raw.edition) || !validTimestamp(raw.deadline)
       || !Array.isArray(raw.questionIds) || !validExamIds(raw.questionIds)
       || !Array.isArray(raw.selections) || raw.selections.length !== examSize
       || !raw.selections.every(choice => choice === null || validChoice(choice))
@@ -198,19 +231,19 @@ const LiDLearning = (() => {
     const rounds = readRounds(raw);
     if (!rounds) return null;
     const rawParked = Array.isArray(raw.parkedPractices) ? raw.parkedPractices : [raw.pausedPractice];
-    const practiceModes = new Set();
-    const practices = [];
+    /** @type {Map<LiDMode, LiDPractice>} */
+    const practices = new Map();
     for (const candidate of [raw.practice, ...rawParked]) {
       const practice = readPractice(candidate, rounds);
       if (!practice) continue;
       const { mode } = rounds.find(round => round.id === practice.id);
-      if (practiceModes.has(mode)) continue;
-      practiceModes.add(mode);
-      practices.push(practice);
+      const existing = practices.get(mode);
+      // One copy may still show feedback while the other has already moved on.
+      if (!existing || (existing.id === practice.id && practice.index > existing.index)) practices.set(mode, practice);
     }
-    const [practice = null, ...parkedPractices] = practices;
+    const [practice = null, ...parkedPractices] = practices.values();
     const exam = readExam(raw.exam, rounds);
-    const activeIds = new Set([...practices.map(item => item.id), exam?.id]);
+    const activeIds = new Set([practice?.id, ...parkedPractices.map(item => item.id), exam?.id]);
     return {
       version: 1,
       rounds: rounds.filter(round => round.attempts.length || round.completion || activeIds.has(round.id)),
@@ -563,11 +596,26 @@ const LiDStore = (() => {
     return read();
   }
 
-  async function importBackup(raw) {
+  /** @param {LiDExam | null} local @param {LiDExam | null} incoming */
+  function sameExam(local, incoming) {
+    return !!local && !!incoming && local.id === incoming.id && local.deadline === incoming.deadline
+      && local.questionIds.every((id, i) => id === incoming.questionIds[i]);
+  }
+
+  /** @param {LiDExam | null} local @param {LiDExam | null} incoming @returns {LiDExam | null} */
+  function restoreExam(local, incoming) {
+    if (!local || !incoming) return local || incoming;
+    if (!sameExam(local, incoming)) return local;
+    return { ...local, selections: local.selections.map((choice, i) => choice ?? incoming.selections[i]) };
+  }
+
+  /** @param {Partial<LiDData> & {pausedPractice?: LiDPractice}} raw @param {(message: string) => void} [onPartial] */
+  async function importBackup(raw, onPartial) {
     const imported = LiDLearning.readData(raw);
     if (!imported) return false;
+    let restored = read();
     if (imported.rounds.length || imported.savedQuestionIds.length) {
-      await update(data => {
+      restored = await update(data => {
         const rounds = LiDLearning.mergeRounds(data.rounds, imported.rounds);
         const localExam = data.exam && rounds.some(round => round.id === data.exam.id && !round.completion)
           ? data.exam : null;
@@ -576,12 +624,24 @@ const LiDStore = (() => {
           rounds,
           practice: data.practice,
           parkedPractices: [...data.parkedPractices, imported.practice, ...imported.parkedPractices],
-          exam: localExam || imported.exam,
+          exam: restoreExam(localExam, imported.exam),
           savedQuestionIds: [...data.savedQuestionIds, ...imported.savedQuestionIds],
         });
       });
       if (unsaved) throw new Error(warning);
     }
+    const notices = [];
+    if (raw.exam && !sameExam(restored.exam, imported.exam)) {
+      notices.push('Der laufende Probetest aus der Sicherung konnte nicht übernommen werden.');
+    } else if (imported.exam?.selections.some((choice, i) => choice !== null && choice !== restored.exam?.selections[i])) {
+      notices.push('Bei abweichenden Antworten im Probetest wurde deine Auswahl auf diesem Gerät beibehalten.');
+    }
+    const parked = Array.isArray(raw.parkedPractices) ? raw.parkedPractices : [raw.pausedPractice];
+    const resumed = new Set([restored.practice?.id, ...restored.parkedPractices.map(item => item.id)]);
+    if ([raw.practice, ...parked].some(item => item && (!item.id || !resumed.has(item.id)))) {
+      notices.push('Nicht alle angefangenen Übungsrunden aus der Sicherung konnten übernommen werden.');
+    }
+    if (notices.length) onPartial?.(notices.join(' '));
     return true;
   }
 

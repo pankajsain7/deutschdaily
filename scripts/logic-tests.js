@@ -3,6 +3,7 @@ const { randomUUID } = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const testLiDProgress = require('./lid-progress-tests.js');
 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -1126,7 +1127,7 @@ async function testLiDExamProfile() {
     return nodes.get(selector);
   };
   await click('exam-intro');
-  assert.match(root.innerHTML, /33 Fragen · 60 Minuten/);
+  assert.match(root.innerHTML, /33 Fragen · 60 Minuten · Orientierungskurs ab 15 · Einbürgerung ab 17/);
   assert.doesNotMatch(root.innerHTML, /data-lid-action="show-result"/);
   assert.equal(LiDStore.read().exam, null, 'opening the Probetest screen does not start the timer');
 
@@ -1147,6 +1148,10 @@ async function testLiDExamProfile() {
   assert.doesNotMatch(root.innerHTML, /id="lid-feedback"/);
   await click('home');
   assert.match(root.innerHTML, /class="lid-row-meta">läuft</);
+  await click('saved');
+  assert.match(root.innerHTML, /Lösung nach dem Probetest/);
+  assert.doesNotMatch(root.innerHTML, /lid-option|lid-en|toggle-english/, 'an exam bookmark has no hidden answers or translations');
+  await click('home');
   await click('exam-intro');
   await click('resume-exam');
   await click('ask-exam', '', owner);
@@ -1166,6 +1171,10 @@ async function testLiDExamProfile() {
   await click('home');
   assert.match(root.innerHTML, /Probetest<\/strong>[^]*?class="lid-row-meta">0\/33</);
   assert.match(root.innerHTML, /Fehler üben<\/strong>[^]*?class="lid-row-meta">1</);
+  await click('saved');
+  assert.match(root.innerHTML, /lid-option-correct/, 'submission releases the bookmarked solution');
+  assert.match(root.innerHTML, /class="lid-en"/);
+  await click('home');
   await click('exam-intro');
   await click('show-result', exam.id);
   assert.match(root.innerHTML, /Deine Antwort/);
@@ -1201,7 +1210,82 @@ async function testLiDBookmarks() {
   assert.equal(removed, true);
   assert.equal(LiDStore.read().savedQuestionIds.length, 0);
   assert.match(root.innerHTML, /Keine gespeicherten Fragen/);
+  await LiDStore.update(data => ({ ...data, savedQuestionIds: ['de-192', 'de-195', 'de-211'] }));
+  LiDView.refresh();
+  assert.match(root.innerHTML, /<summary>192\. Welches heutige/);
+  assert.match(root.innerHTML, /<summary>195\. Welches heutige/);
+  assert.match(root.innerHTML, /<summary>Welcher Politiker/, 'unique prompts need no catalog number');
+  assert.doesNotMatch(root.innerHTML, /Helmut Kohl<small/, 'identical names appear once');
+  assert.match(root.innerHTML, /Michail Gorbatschow<small[^>]+>Mikhail Gorbachev/);
   console.log('Bookmark storage and navigation tests passed');
+}
+
+async function testLiDPracticeFeedback() {
+  const { LiDLearning: lid, LiDStore } = t;
+  const { root, click, submit } = mountLiDForTest();
+  const id = randomUUID();
+  const data = lid.startPractice(lid.blank(), 'all', id);
+  data.practice.items = data.practice.items.filter(item => item.questionId === 'de-024');
+  await LiDStore.update(() => data);
+  await click('start-practice', 'all');
+  assert.equal(root.innerHTML.match(/class="lid-en"/g).length, 1, 'numeric options need no translation');
+  const calls = [];
+  root.querySelector = selector => {
+    if (selector === '[data-lid-action="next-practice"]') return {
+      focus: options => calls.push(['focus', options.preventScroll]),
+      scrollIntoView: options => calls.push(['next', options.block]),
+    };
+    if (selector === '.lid-option-correct') return { scrollIntoView: options => calls.push(['correct', options.block]) };
+    return null;
+  };
+  await submit(id, 3);
+  assert.deepEqual(calls, [['focus', true], ['next', 'nearest'], ['correct', 'nearest']],
+    'keep Next focused and show both elements when possible, prioritizing the correct choice');
+  assert.equal(root.innerHTML.match(/class="lid-en"/g).length, 1, 'checked numbers also appear once');
+}
+
+async function testLiDExamOverlap() {
+  const { LiDLearning: lid, LiDStore, LiDView } = t;
+  const { root, click, submit } = mountLiDForTest();
+  const old = randomUUID();
+  const live = randomUUID();
+  const practice = randomUUID();
+  // The same first 30 general and first 3 state questions in both tests.
+  const ordered = () => 0.999;
+  const now = Date.now();
+  let data = lid.startExam(lid.blank(), old, now, ordered);
+  data = lid.finishExam(lid.selectExam(data, old, 0, 0, now), old, now);
+  data = lid.startPractice(data, 'all', practice, now);
+  data = lid.toggleSavedQuestion(lid.toggleSavedQuestion(data, 'de-001'), 'de-211');
+  data = lid.startExam(data, live, now, ordered);
+  await LiDStore.update(() => data);
+  await click('saved');
+  assert.match(root.innerHTML, /Lösung nach dem Probetest/, 'pre-existing bookmarks are also protected');
+  assert.doesNotMatch(root.innerHTML, /Meinungsfreiheit|freedom of expression|openly speak out/);
+  assert.match(root.innerHTML, /Mikhail Gorbachev/, 'non-exam bookmarks retain translations');
+  assert.equal(root.innerHTML.match(/lid-option-correct/g).length, 1);
+  await click('home');
+  await click('exam-intro');
+  await click('show-result', old);
+  assert.match(root.innerHTML, /class="lid-score"/, 'past scores stay visible');
+  assert.doesNotMatch(root.innerHTML, /lid-option-correct|lid-option-wrong/, 'overlapping corrections stay hidden');
+  await click('home');
+  await click('start-practice', 'history');
+  assert.match(root.innerHTML, /name="lid-choice"/, 'other practice remains available');
+  await click('home');
+  await click('start-practice', 'all');
+  assert.doesNotMatch(root.innerHTML, /lid-choice|lid-en|toggle-english/);
+  await submit(practice, 3);
+  assert.equal(lid.findPractice(LiDStore.read(), 'all').attempts.length, 0, 'a stale form cannot answer the protected question');
+  await click('resume-exam');
+  assert.deepEqual(LiDStore.read().exam, data.exam, 'practice cannot reset or extend an exam');
+  await click('home');
+  await click('start-practice', 'all');
+  await LiDStore.update(current => lid.finishExam(current, live, data.exam.deadline));
+  LiDView.refresh();
+  assert.match(root.innerHTML, /name="lid-choice"/, 'practice resumes on the held question after expiry');
+  assert.deepEqual(LiDStore.read().practice, data.practice);
+  console.log('Practice feedback and exam overlap tests passed');
 }
 
 async function testLiDSync() {
@@ -1234,7 +1318,9 @@ async function testLiDSync() {
   assert(!Object.hasOwn(store.backup(), 'syncBase'), 'manual backups exclude the sync baseline');
 }
 
-testLiD().then(testLiDErrorTraining).then(testLiDTopics).then(testLiDExamProfile).then(testLiDBookmarks).then(testLiDSync).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+testLiD().then(testLiDErrorTraining).then(testLiDTopics).then(testLiDExamProfile).then(testLiDBookmarks)
+  .then(testLiDPracticeFeedback).then(testLiDExamOverlap).then(testLiDSync).then(testLiDProgress)
+  .catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });

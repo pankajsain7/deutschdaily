@@ -1,6 +1,7 @@
 (() => {
   const dialog = document.getElementById('app-install-dialog');
-  if (!window.isSecureContext || !navigator.serviceWorker || typeof dialog.showModal !== 'function') return;
+  if (typeof dialog?.showModal !== 'function') return;
+  const canInstall = window.isSecureContext && window.location.protocol !== 'file:' && !!navigator.serviceWorker;
 
   const guide = document.getElementById('app-install-guide');
   const steps = document.getElementById('app-install-steps');
@@ -14,7 +15,7 @@
   const appMode = () => standalone.matches || navigator.standalone === true;
 
   function updateInstallGuide() {
-    guide.hidden = appMode();
+    guide.hidden = !canInstall || appMode();
     if (appleMobile) {
       steps.textContent = 'In Safari „Teilen“ und „Zu Home-Bildschirm hinzufügen“ wählen. Falls angezeigt, „Als Web-App öffnen“ aktivieren. Öffne die App einmal online, danach läuft sie auch offline.';
     } else if (android) {
@@ -35,8 +36,9 @@
   });
 
   function openOptions() {
+    showBackupError('');
     dialog.showModal();
-    if (appleMobile && !appMode()) void lidSync.connect();
+    if (canInstall && appleMobile && !appMode()) void lidSync.connect();
   }
 
   document.addEventListener('click', event => {
@@ -71,12 +73,12 @@
     try {
       // Older DeutschDaily backups also contain vocabulary data; only the `lid` part belongs here.
       const { lid } = JSON.parse(await file.text()) ?? {};
-      if (!lid || !await LiDStore.importBackup(lid)) {
+      if (!lid || !await LiDStore.importBackup(lid, showBackupError)) {
         showBackupError('Wähle eine Sicherungsdatei von „Leben in Deutschland“.');
         return;
       }
       LiDView.refresh();
-      dialog.close();
+      if (backupError.hidden) dialog.close();
     } catch {
       showBackupError('Die Sicherungsdatei konnte nicht gelesen oder gespeichert werden.');
     } finally {
@@ -86,6 +88,7 @@
 
   updateInstallGuide();
   document.documentElement.classList.add('dd-pwa');
+  if (!canInstall) return;
   if (appleMobile) lidSync.start();
   if (appMode()) requestPersistentStorage();
   // The worker precaches every question, image and script on install; that is all offline needs.

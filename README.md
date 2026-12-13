@@ -87,7 +87,7 @@ Leben in Deutschland saves its progress separately in `dd_lid_v1` and has its ow
 - **Android**. Im Chrome-Menü **App installieren** oder **Zum Startbildschirm hinzufügen** wählen.
 - Die installierte App einmal mit Internet öffnen. Dabei werden alle 310 Fragen, Abbildungen und Übungsmodi einschließlich Probetest automatisch für die Offline-Nutzung gespeichert.
 - Mit aktivierter Synchronisierung verbindet das Öffnen von **App und Sicherung** in Safari den Lernstand mit einer anschließend hinzugefügten Web-App auf iOS oder iPadOS ab Version 17.2. Übungen, Lesezeichen und Probetests werden beim Öffnen und bei wiederhergestellter Verbindung synchronisiert. Änderungen werden zuerst lokal gespeichert.
-- Unter **⋯** (App und Sicherung) lässt sich jederzeit eine Sicherungsdatei speichern oder wiederherstellen. Sie enthält auch pausierte Übungen und laufende Probetests mit ihrer ursprünglichen Frist.
+- Unter **⋯** (App und Sicherung) lässt sich der Lernstand auch ohne Installation sichern und wiederherstellen. Beim selben laufenden Probetest ergänzt der Import fehlende Antworten. Bei Konflikten bleibt die Auswahl auf diesem Gerät erhalten. Die ursprüngliche Frist gilt weiter.
 
 Zum Testen der Installation oder des Offline-Modus die App über HTTPS oder `http://localhost` öffnen, beispielsweise mit `python3 -m http.server 8000` und `http://localhost:8000/`.
 
@@ -101,15 +101,15 @@ Die Synchronisierung von „Leben in Deutschland“ benötigt eine Upstash-kompa
 - **Themen** sind die drei Bereiche des Orientierungskurses und die zehn Landesfragen für Baden-Württemberg, jeweils mit Fortschritt. **Alle Fragen** führt der Reihe nach durch alle 310 Katalogfragen. Jede Runde merkt sich ihre Position; der Pfeil oben links führt zurück zur Startseite.
 - **Fehler üben** wiederholt bis zu zehn offene Fehler aus Übungen und Probetests. In der Auswertung führt **Fehler üben** zu den falschen Antworten der jeweiligen Runde, sofern keine Fehlerrunde läuft.
 - In jeder Übungsrunde erscheint jede Frage einmal. Falsche Antworten bleiben für spätere Fehlerrunden gespeichert.
-- **Probetest** zieht 30 allgemeine Aufgaben und drei Landesfragen. Für jede Aufgabe gibt es vier Optionen und eine richtige Antwort. Die Uhr läuft ab dem Start und der Test endet mit der Abgabe oder nach 60 Minuten. Die Auswertung zeigt falsche und offene Aufgaben mit Lösungen. Frühere Ergebnisse stehen auf der Probetest-Seite.
-- Das Lesezeichen an einer Frage legt sie unter **Gespeichert** ab. Dort lassen sich die Antwortmöglichkeiten und die Lösung nachlesen.
-- **EN** blendet beim Üben und unter **Gespeichert** eine kleine englische Übersetzung unter Frage und Antworten ein. Im Probetest gibt es keine Übersetzung.
+- **Probetest** zieht 30 allgemeine Aufgaben und drei Landesfragen. Für jede Aufgabe gibt es vier Optionen und eine richtige Antwort. Die Uhr läuft ab dem Start und der Test endet mit der Abgabe oder nach 60 Minuten. Für den Orientierungskurs zählen mindestens 15 richtige Antworten, für den Nachweis zur Einbürgerung mindestens 17. Frühere Ergebnisse stehen auf der Probetest-Seite.
+- Das Lesezeichen an einer Frage legt sie unter **Gespeichert** ab. Identische Fragetexte tragen dort die jeweilige Katalognummer. Lösungen und Übersetzungen der aktuellen Testfragen sind erst nach Testende verfügbar. Triffst du beim Üben auf eine dieser Fragen, bleibt deine Position erhalten.
+- **EN** zeigt beim Üben und unter **Gespeichert** die englische Übersetzung an. Identische Namen und Zahlen werden nur einmal angezeigt.
 
 ### Quellen und Katalogpflege
 
-- Die Fragen und Antwortoptionen folgen dem [BAMF-Gesamtfragenkatalog](https://www.bamf.de/SharedDocs/Anlagen/DE/Integration/Einbuergerung/gesamtfragenkatalog-lebenindeutschland.pdf?__blob=publicationFile&v=22) vom 07.05.2025. Alle 310 Lösungen wurden am 20.11.2026 in der Antwortanzeige des [BAMF Online-Testcenters](https://oet.bamf.de/ords/oetut/f?p=534:1:0:::::) geprüft.
+- Die Fragen und Antwortoptionen folgen dem [BAMF-Gesamtfragenkatalog](https://www.bamf.de/SharedDocs/Anlagen/DE/Integration/Einbuergerung/gesamtfragenkatalog-lebenindeutschland.pdf?__blob=publicationFile&v=22) vom 07.05.2025. Alle 310 Lösungen wurden am 13.12.2026 in der Antwortanzeige des [BAMF Online-Testcenters](https://oet.bamf.de/ords/oetut/f?p=534:1:0:::::) geprüft.
 - DeutschDaily ordnet jede allgemeine Frage für das Üben einem Themenbereich des [BAMF-Orientierungskurses](https://www.bamf.de/SharedDocs/Anlagen/DE/Integration/Integrationskurse/Kurstraeger/KonzepteLeitfaeden/curriculum-orientierungskurs-pdf.pdf?__blob=publicationFile) zu. Die Zuordnung in `src/lid-learning.js` bei einer Katalogänderung prüfen.
-- Die farbigen Schaubilder stammen aus dem BAMF-Katalog. Die fünf Fotoaufgaben (55, 70, 181, 216 und 235) verwenden die entsprechenden amtlichen Abbildungen aus [Anlage 1 der Einbürgerungstestverordnung](https://www.gesetze-im-internet.de/einbtestv/anlage_1.html). Die dort veröffentlichten Aufnahmen zeigen die Motive der jeweiligen Aufgaben.
+- Die farbigen Schaubilder stammen aus dem BAMF-Katalog. Die fünf Fotoaufgaben (55, 70, 181, 216 und 235) verwenden die amtlichen Abbildungen aus [Anlage 1 der Einbürgerungstestverordnung](https://www.gesetze-im-internet.de/einbtestv/anlage_1.html). Für Aufgabe 216 stammt das höher aufgelöste Original aus dem [Bundesgesetzblatt 2013 I, S. 587, Buchstabe r](https://www.steuerberater-center.de/media/bgbl113015.pdf#page=35).
 - Das Prüfungsformat folgt [§ 3 IntTestV](https://www.gesetze-im-internet.de/inttestv/__3.html) und [§ 1 EinbTestV](https://www.gesetze-im-internet.de/einbtestv/__1.html). Die zwei Punkteschwellen stehen in [§ 10 IntTestV](https://www.gesetze-im-internet.de/inttestv/__10.html).
 
 Für eine Aktualisierung den aktuellen BAMF-Katalog herunterladen, Playwright mit Chromium für die Antwortprüfung sowie Poppler und `pdfplumber` für den Import verwenden. `LID_BROWSER_PATH` kann auf einen installierten Chromium-Browser zeigen.
@@ -121,7 +121,7 @@ node scripts/validate.js
 node scripts/logic-tests.js
 ```
 
-Die Änderungen am Katalog, alle neu zugeordneten Lösungen und die Abbildungen vor der Veröffentlichung prüfen. Bei einem neuen Katalogstand die URL und Cache-Versionen in der App und im Service Worker aktualisieren. Aufgaben-IDs bleiben bestehen. Ändert sich der Inhalt, wird die Aufgabe erneut fällig.
+Die Änderungen am Katalog, alle neu zugeordneten Lösungen und die Abbildungen vor der Veröffentlichung prüfen. `scripts/validate.js` vergleicht die Lösungen mit dem separat geprüften Schlüssel in Katalogreihenfolge und berechnet die Prüfsummen neu. Den Schlüssel nur nach Abgleich mit dem Testcenter aktualisieren. Bei einem neuen Katalogstand die URL und Cache-Versionen in der App und im Service Worker aktualisieren. Aufgaben-IDs bleiben bestehen. Bei rein redaktionellen Änderungen die Kompatibilität in `src/lid-learning.js` erst nach Prüfung der Aufgaben, Optionsreihenfolge und Lösungen freigeben.
 
 Die inoffiziellen englischen Übersetzungen in `src/lid-english.js` gehören über `rev` zu einer bestimmten Fassung jeder Aufgabe. Ändert sich eine Aufgabe, blendet die App die alte Übersetzung aus und `scripts/validate.js` meldet sie, bis sie neu übersetzt ist.
 
