@@ -1,6 +1,7 @@
 const LiDView = (() => {
   const { examRules, examSize } = LiDLearning;
   const testDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+  const estimateDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
   const chevron = '<path d="m9 6 6 6-6 6"/>';
   const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => escapes[char]);
@@ -99,6 +100,7 @@ const LiDView = (() => {
     const stats = LiDLearning.progress(data);
     const total = LiDLearning.questions.length;
     const known = [...stats.perQuestion.values()].filter(item => item.current && !item.open).length;
+    const completionDay = LiDLearning.completionEstimate(data);
     const errors = stats.openErrors.length;
     const saved = data.savedQuestionIds.length;
     const [last] = completedExams(data);
@@ -117,6 +119,7 @@ const LiDView = (() => {
       </header>
       <p class="lid-count"><strong>${known}</strong> / ${total} gelernt</p>
       ${bar(known, total)}
+      ${completionDay ? `<p class="lid-sub">Alle ${total} Fragen voraussichtlich bis zum <time datetime="${completionDay}">${estimateDate.format(new Date(completionDay))}</time> bearbeitet.</p>` : ''}
       <button type="button" class="lid-start" data-lid-action="start-practice" data-value="daily"${dailyNote ? '' : ' disabled'}>
         <strong>Tägliche Runde</strong>
         <span>${escapeHtml(dailyNote || 'Heute nichts fällig')}</span>

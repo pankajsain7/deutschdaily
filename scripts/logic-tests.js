@@ -856,16 +856,22 @@ async function testLiD() {
   assert.equal(stats.openErrors.length, 0, 'two due successes on different days resolve the error');
   assert.equal(stats.errors[0].due, days(11));
 
-  const daily = lid.startPractice(data, 'daily', roundId(5), timestamp(11), () => 0.5);
+  const firstDaily = lid.startPractice(lid.blank(), 'daily', roundId(5), start);
+  assert.deepEqual(firstDaily.practice.items.map(item => item.questionId),
+    lid.questions.slice(0, 10).map(question => question.id), 'the first daily round starts at the beginning of the catalog');
+
+  const daily = lid.startPractice(data, 'daily', roundId(5), timestamp(11));
   const dueIds = lid.progress(data, days(11)).due.map(item => item.question.id);
-  assert.deepEqual(daily.practice.items.slice(0, dueIds.length).map(item => item.questionId), dueIds, 'due tasks precede unseen questions');
-  assert.equal(new Set(daily.practice.items.map(item => item.questionId)).size, 10);
+  const newIds = lid.questions.slice(0, 10 - dueIds.length).map(question => question.id);
+  assert.deepEqual(daily.practice.items.map(item => item.questionId), [...dueIds, ...newIds],
+    'due reviews precede new questions in catalog order');
   const dailyAnswer = lid.byId.get(daily.practice.items[0].questionId).answer;
   assert.equal(lid.checkPractice(daily, roundId(5), 0, (dailyAnswer + 1) % 4, timestamp(11)).practice.items.length, 10);
   const separate = lid.startPractice(daily, 'all', roundId(6), timestamp(11));
   assert.notEqual(separate.practice.id, daily.practice.id, 'the full catalog does not absorb the daily round');
   assert.equal(separate.practice.items.length, 310);
-  assert.equal(lid.startPractice(separate, 'daily', roundId(9), timestamp(11)).practice.id, daily.practice.id, 'the daily round keeps its position');
+  assert.deepEqual(lid.startPractice(separate, 'daily', roundId(9), timestamp(11)).practice, daily.practice,
+    'the daily round keeps its position and question order');
 
   const allId = roundId(7);
   let all = lid.startPractice(lid.blank(), 'all', allId, start);
@@ -1026,6 +1032,47 @@ function mountLiDForTest() {
 
   LiDView.mount(root);
   return { root, click, submit, events };
+}
+
+async function testLiDCompletionEstimate() {
+  const { LiDLearning: lid, LiDStore, LiDView, addDaysISO } = t;
+  const { root } = mountLiDForTest();
+  const timestamp = offset => new Date(`${addDaysISO(offset)}T12:00:00`).getTime();
+  const answer = (data, offset) => {
+    const { id, index, items } = data.practice;
+    const { answer: choice } = lid.byId.get(items[index].questionId);
+    const now = timestamp(offset);
+    return lid.nextPractice(lid.checkPractice(data, id, index, choice, now), id, index, now);
+  };
+  const render = async data => {
+    await LiDStore.update(() => data);
+    LiDView.refresh();
+  };
+
+  let data = lid.startPractice(lid.blank(), 'all', randomUUID(), timestamp(-6));
+  data = answer(answer(answer(data, -6), -6), -4);
+  assert.equal(lid.completionEstimate(answer(data, 0)), null, 'today does not count toward three prior study days');
+  await render(data);
+  assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/, 'the home screen hides the estimate with less than three prior study days');
+
+  const reviewId = randomUUID();
+  const review = lid.startPractice(data, 'daily', reviewId, timestamp(-2));
+  data = lid.stopPractice(answer(review, -2), reviewId);
+  assert.equal(lid.completionEstimate(data), addDaysISO(307), 'a review-only day counts with zero new questions');
+
+  data = answer(answer(answer(data, -1), -1), -1);
+  assert.equal(lid.completionEstimate(data), addDaysISO(203), 'the estimate averages all four prior study days and rounds up');
+  data = answer(data, 0);
+  const expectedDay = addDaysISO(202);
+  assert.equal(lid.completionEstimate(data), expectedDay, 'today’s answer reduces the remaining questions without changing the prior pace');
+  await render(data);
+  const expectedLabel = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' })
+    .format(new Date(`${expectedDay}T12:00:00`));
+  assert(root.innerHTML.includes(`<time datetime="${expectedDay}">${expectedLabel}</time>`),
+    'the home screen shows the forecast date in the local date format');
+
+  while (data.practice) data = answer(data, 0);
+  assert.equal(lid.completionEstimate(data), null, 'no estimate is needed after answering all questions');
 }
 
 async function testLiDErrorTraining() {
@@ -1318,7 +1365,7 @@ async function testLiDSync() {
   assert(!Object.hasOwn(store.backup(), 'syncBase'), 'manual backups exclude the sync baseline');
 }
 
-testLiD().then(testLiDErrorTraining).then(testLiDTopics).then(testLiDExamProfile).then(testLiDBookmarks)
+testLiD().then(testLiDCompletionEstimate).then(testLiDErrorTraining).then(testLiDTopics).then(testLiDExamProfile).then(testLiDBookmarks)
   .then(testLiDPracticeFeedback).then(testLiDExamOverlap).then(testLiDSync).then(testLiDProgress)
   .catch(error => {
     console.error(error);

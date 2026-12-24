@@ -266,10 +266,33 @@ const LiDLearning = (() => {
     };
   }
 
-  function reviewOn(day, offset) {
+  function addCalendarDays(day, offset) {
     const d = parseDateKey(day);
     d.setDate(d.getDate() + offset);
     return dateKey(d);
+  }
+
+  /** @param {LiDData} data @param {string} day @returns {string | null} */
+  function completionEstimate(data, day = today()) {
+    const priorStudyDays = new Set();
+    const firstAnswerDays = /** @type {Map<string, string>} */ (new Map());
+
+    for (const { attempts } of data.rounds) {
+      for (const attempt of attempts) {
+        const { day: answeredOn, questionId } = attempt;
+        if (answeredOn > day || !byId.has(questionId)) continue;
+        if (answeredOn < day) priorStudyDays.add(answeredOn);
+        const firstDay = firstAnswerDays.get(questionId);
+        if (!firstDay || answeredOn < firstDay) firstAnswerDays.set(questionId, answeredOn);
+      }
+    }
+
+    const remaining = questions.length - firstAnswerDays.size;
+    if (priorStudyDays.size < 3 || remaining === 0) return null;
+
+    const priorNewQuestions = [...firstAnswerDays.values()].filter(answeredOn => answeredOn < day).length;
+    const daysRemaining = Math.ceil(remaining * priorStudyDays.size / priorNewQuestions);
+    return addCalendarDays(day, daysRemaining);
   }
 
   function progress(data, day = today()) {
@@ -314,11 +337,11 @@ const LiDLearning = (() => {
         record.open = true;
         record.recovered = 0;
         record.step = 0;
-        record.due = reviewOn(attempt.day, 1);
+        record.due = addCalendarDays(attempt.day, 1);
       } else if (!attempt.retry && (record.step < 0 || attempt.day >= record.due)) {
         if (record.open && ++record.recovered >= 2) record.open = false;
         record.step = Math.min(record.step + 1, intervals.length - 1);
-        record.due = reviewOn(attempt.day, intervals[record.step]);
+        record.due = addCalendarDays(attempt.day, intervals[record.step]);
       }
     }
 
@@ -359,7 +382,7 @@ const LiDLearning = (() => {
     return result;
   }
 
-  function exerciseIds(mode, data, day, random) {
+  function exerciseIds(mode, data, day) {
     if (mode === 'all') return questions.map(question => question.id);
     const topicIds = idsByTopic.get(mode);
     if (topicIds) return topicIds;
@@ -369,11 +392,10 @@ const LiDLearning = (() => {
         .slice(0, batchSize).map(item => item.question.id);
     }
     if (mode !== 'daily') return [];
-    const ids = stats.due.slice(0, batchSize).map(item => item.question.id);
-    const unseen = questions.filter(question => !stats.perQuestion.has(question.id)).map(question => question.id);
-    const landQuestion = shuffled(unseen.filter(id => id.startsWith('bw-')), random)[0];
-    if (ids.length < batchSize && landQuestion && !ids.some(id => id.startsWith('bw-'))) ids.push(landQuestion);
-    return ids.concat(shuffled(unseen.filter(id => !ids.includes(id)), random).slice(0, batchSize - ids.length));
+    const dueIds = stats.due.slice(0, batchSize).map(item => item.question.id);
+    const newIds = questions.filter(question => !stats.perQuestion.has(question.id))
+      .slice(0, batchSize - dueIds.length).map(question => question.id);
+    return [...dueIds, ...newIds];
   }
 
   /** @param {LiDData} data @param {LiDMode} mode @param {string} id @param {string[]} ids */
@@ -402,10 +424,10 @@ const LiDLearning = (() => {
   }
 
   /** @param {LiDData} data @param {LiDPracticeMode} mode @param {string} id */
-  function startPractice(data, mode, id, now = Date.now(), random = Math.random) {
+  function startPractice(data, mode, id, now = Date.now()) {
     if (!ready) return data;
     const round = findPractice(data, mode);
-    if (!round) return beginPractice(data, mode, id, exerciseIds(mode, data, dateKey(now), random));
+    if (!round) return beginPractice(data, mode, id, exerciseIds(mode, data, dateKey(now)));
     return resumePractice(data, round.id);
   }
 
@@ -518,7 +540,7 @@ const LiDLearning = (() => {
   }
 
   return {
-    questions, byId, ready, blank, batchSize, examSize, examRules, progress, topics, topicProgress,
+    questions, byId, ready, blank, batchSize, examSize, examRules, progress, completionEstimate, topics, topicProgress,
     readData, readRounds, mergeRounds,
     readSavedQuestionIds, toggleSavedQuestion,
     startPractice, findPractice, startMissedPractice, missedQuestionIds, checkPractice, nextPractice, stopPractice,
