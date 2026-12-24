@@ -1034,6 +1034,69 @@ function mountLiDForTest() {
   return { root, click, submit, events };
 }
 
+async function testLiDTextBackup() {
+  const { LiDLearning: lid, LiDStore } = t;
+  const html = read('index.html');
+  assert.doesNotMatch(html, /type="file"/, 'the LiD backup dialog uses text input');
+  const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => {
+    const element = makeElement();
+    element.addEventListener = (event, listener) => { element[event] = listener; };
+    return [id, element];
+  }));
+  elements.get('app-install-dialog').showModal = () => {};
+  const field = elements.get('app-backup-text');
+  const feedback = elements.get('app-backup-feedback');
+  const exportButton = elements.get('app-backup-export');
+  const importButton = elements.get('app-backup-import');
+  let copied = '';
+  let selected = false;
+  let refreshed = false;
+  const clipboard = { writeText: async value => { copied = value; } };
+  field.select = () => { selected = true; };
+  vm.runInNewContext(read('src/pwa.js'), {
+    LiDStore,
+    LiDView: { refresh: () => { refreshed = true; } },
+    navigator: { userAgent: 'logic-tests', clipboard },
+    window: { addEventListener() {}, matchMedia: () => ({ matches: false }) },
+    document: { getElementById: id => elements.get(id), addEventListener() {}, documentElement: makeElement() },
+  });
+
+  const source = lid.toggleSavedQuestion(lid.startPractice(lid.blank(), 'daily', randomUUID()), 'de-001');
+  await LiDStore.update(() => source);
+  await exportButton.click();
+  assert.deepEqual(JSON.parse(copied).lid, JSON.parse(JSON.stringify(source)));
+  assert.match(feedback.textContent, /kopiert/);
+
+  clipboard.writeText = async () => { throw new DOMException('Clipboard blocked', 'NotAllowedError'); };
+  await exportButton.click();
+  assert(selected, 'blocked clipboard access selects the backup for manual copying');
+  assert.deepEqual(JSON.parse(field.value).lid, JSON.parse(copied).lid);
+
+  await LiDStore.update(() => lid.toggleSavedQuestion(lid.blank(), 'de-002'));
+  field.value = '{';
+  await importButton.click();
+  assert.match(feedback.textContent, /ungültig/);
+  assert.equal(field.value, '{', 'invalid text stays available for correction');
+  assert.deepEqual([...LiDStore.read().savedQuestionIds], ['de-002']);
+
+  field.value = `\n${copied}\n`;
+  failingStorageKey = LiDStore.key;
+  try {
+    await importButton.click();
+    assert.match(feedback.textContent, /nicht gespeichert/);
+    assert.equal(field.value.trim(), copied, 'a failed save leaves the backup available to retry');
+  } finally {
+    failingStorageKey = null;
+  }
+  await importButton.click();
+  assert.match(feedback.textContent, /importiert/);
+  assert.equal(field.value, '');
+  assert(refreshed);
+  assert.deepEqual([...LiDStore.read().savedQuestionIds], ['de-002', 'de-001']);
+  assert.equal(LiDStore.read().practice.id, source.practice.id);
+  console.log('LiD text backup tests passed');
+}
+
 async function testLiDCompletionEstimate() {
   const { LiDLearning: lid, LiDStore, LiDView, addDaysISO } = t;
   const { root } = mountLiDForTest();
@@ -1370,7 +1433,8 @@ async function testLiDSync() {
   assert(!Object.hasOwn(store.backup(), 'syncBase'), 'manual backups exclude the sync baseline');
 }
 
-testLiD().then(testLiDCompletionEstimate).then(testLiDErrorTraining).then(testLiDTopics).then(testLiDExamProfile).then(testLiDBookmarks)
+testLiD().then(testLiDTextBackup).then(testLiDCompletionEstimate).then(testLiDErrorTraining).then(testLiDTopics)
+  .then(testLiDExamProfile).then(testLiDBookmarks)
   .then(testLiDPracticeFeedback).then(testLiDExamOverlap).then(testLiDSync).then(testLiDProgress)
   .catch(error => {
     console.error(error);

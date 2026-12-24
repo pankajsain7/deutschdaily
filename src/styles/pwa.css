@@ -66,6 +66,17 @@
   margin-top: 16px;
 }
 
+.lid-backup-text {
+  width: 100%;
+  padding: 8px 12px;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--text);
+  font: 16px/1.4 ui-monospace, monospace;
+}
+
 .lid-welcome {
   width: min(360px, calc(100% - 32px));
   text-align: center;

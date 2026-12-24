@@ -5,8 +5,10 @@
 
   const guide = document.getElementById('app-install-guide');
   const steps = document.getElementById('app-install-steps');
-  const fileInput = document.getElementById('app-backup-file');
-  const backupError = document.getElementById('app-backup-error');
+  const backupText = /** @type {HTMLTextAreaElement} */ (document.getElementById('app-backup-text'));
+  const exportButton = /** @type {HTMLButtonElement} */ (document.getElementById('app-backup-export'));
+  const importButton = /** @type {HTMLButtonElement} */ (document.getElementById('app-backup-import'));
+  const backupFeedback = document.getElementById('app-backup-feedback');
   const standalone = window.matchMedia('(display-mode: standalone)');
   const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -36,7 +38,7 @@
   });
 
   function openOptions() {
-    showBackupError('');
+    showBackupFeedback();
     dialog.showModal();
     if (canInstall && appleMobile && !appMode()) void lidSync.connect();
   }
@@ -45,44 +47,76 @@
     if (event.target.closest?.('[data-app-options]')) openOptions();
   });
 
-  const showBackupError = message => {
-    backupError.textContent = message;
-    backupError.hidden = !message;
-  };
+  function showBackupFeedback(message = '', warning = false) {
+    backupFeedback.classList.toggle('lid-warning', warning);
+    backupFeedback.textContent = message;
+  }
 
-  document.getElementById('app-backup-export').addEventListener('click', () => {
-    showBackupError('');
+  function setBackupBusy(busy) {
+    backupText.readOnly = busy;
+    exportButton.disabled = busy;
+    importButton.disabled = busy;
+  }
+
+  exportButton.addEventListener('click', async () => {
+    showBackupFeedback();
+    let text;
     try {
-      const json = JSON.stringify({ exportedAt: new Date().toISOString(), lid: LiDStore.backup() }, null, 2);
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-      link.download = `leben-in-deutschland-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+      text = JSON.stringify({ exportedAt: new Date().toISOString(), lid: LiDStore.backup() });
     } catch {
-      showBackupError('Die Sicherungsdatei konnte nicht erstellt werden.');
+      showBackupFeedback('Der Sicherungstext konnte nicht erstellt werden.', true);
+      return;
     }
+
+    if (navigator.clipboard?.writeText) {
+      setBackupBusy(true);
+      try {
+        await navigator.clipboard.writeText(text);
+        showBackupFeedback('Sicherung kopiert.');
+        return;
+      } catch {
+        // The text field also supports copying where clipboard access is blocked.
+      } finally {
+        setBackupBusy(false);
+      }
+    }
+    backupText.value = text;
+    backupText.focus();
+    backupText.select();
+    showBackupFeedback('Kopiere den markierten Sicherungstext.');
   });
-  document.getElementById('app-backup-import').addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', async () => {
-    const [file] = fileInput.files;
-    if (!file) return;
-    showBackupError('');
+
+  importButton.addEventListener('click', async () => {
+    showBackupFeedback();
+    const text = backupText.value.trim();
+    if (!text) {
+      showBackupFeedback('Füge zuerst einen Sicherungstext ein.', true);
+      return;
+    }
+
+    let lid;
     try {
       // Older DeutschDaily backups also contain vocabulary data; only the `lid` part belongs here.
-      const { lid } = JSON.parse(await file.text()) ?? {};
-      if (!lid || !await LiDStore.importBackup(lid, showBackupError)) {
-        showBackupError('Wähle eine Sicherungsdatei von „Leben in Deutschland“.');
+      ({ lid } = JSON.parse(text) ?? {});
+    } catch {
+      showBackupFeedback('Der Sicherungstext ist unvollständig oder ungültig.', true);
+      return;
+    }
+
+    setBackupBusy(true);
+    try {
+      let notice = '';
+      if (!lid || !await LiDStore.importBackup(lid, message => { notice = message; })) {
+        showBackupFeedback('Füge den Sicherungstext von „Leben in Deutschland“ ein.', true);
         return;
       }
+      backupText.value = '';
       LiDView.refresh();
-      if (backupError.hidden) dialog.close();
+      showBackupFeedback(notice || 'Sicherung importiert.', Boolean(notice));
     } catch {
-      showBackupError('Die Sicherungsdatei konnte nicht gelesen oder gespeichert werden.');
+      showBackupFeedback('Der Lernstand konnte nicht gespeichert werden. Versuche es erneut.', true);
     } finally {
-      fileInput.value = '';
+      setBackupBusy(false);
     }
   });
 

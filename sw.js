@@ -1,7 +1,7 @@
 // Bump the cache version when any precached asset changes.
 importScripts('/src/lid-catalog.js?v=20261213');
 
-const CACHE_VERSION = 'dd-v31-lid-completion';
+const CACHE_VERSION = 'dd-v32-lid-text-backup';
 const APP_PAGE = '/index.html';
 const LID_IMAGES = [...new Set(LID_QUESTIONS.flatMap(
   question => (question.figures || []).map(figure => `/src/assets/lid/${figure.file}`),
@@ -9,13 +9,13 @@ const LID_IMAGES = [...new Set(LID_QUESTIONS.flatMap(
 const APP_SHELL = [
   APP_PAGE,
   '/src/styles/lid.css?v=solo-3',
-  '/src/styles/pwa.css?v=20261213',
+  '/src/styles/pwa.css?v=20261224',
   '/src/lid-catalog.js?v=20261213',
   '/src/lid-english.js?v=20261213',
   '/src/lid-learning.js?v=20261224-3',
   '/src/lid-view.js?v=20261224',
   '/src/lid-sync.js?v=1',
-  '/src/pwa.js?v=20261213',
+  '/src/pwa.js?v=20261224',
   '/src/assets/lid-logo.svg',
   '/src/assets/fonts/source-sans-3.woff2',
   '/src/assets/icon-180.png',

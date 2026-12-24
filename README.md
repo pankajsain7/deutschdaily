@@ -78,7 +78,7 @@ An older key may also exist:
 dd_clean_v1
 ```
 
-Leben in Deutschland saves its progress separately in `dd_lid_v1` and has its own backup file under **⋯** (App und Sicherung). Older DeutschDaily backups that contain a `lid` section can be imported there. Active rounds resume in the same browser.
+Leben in Deutschland saves its progress separately in `dd_lid_v1`. Copy or paste a text backup under **⋯** (App und Sicherung). To restore an older DeutschDaily backup with a `lid` section, paste the contents of its JSON file. Active rounds resume in the same browser.
 
 ## Installieren und offline üben
 
@@ -87,7 +87,7 @@ Leben in Deutschland saves its progress separately in `dd_lid_v1` and has its ow
 - **Android**. Im Chrome-Menü **App installieren** oder **Zum Startbildschirm hinzufügen** wählen.
 - Die installierte App einmal mit Internet öffnen. Dabei werden alle 310 Fragen, Abbildungen und Übungsmodi einschließlich Probetest automatisch für die Offline-Nutzung gespeichert.
 - Mit aktivierter Synchronisierung verbindet das Öffnen von **App und Sicherung** in Safari den Lernstand mit einer anschließend hinzugefügten Web-App auf iOS oder iPadOS ab Version 17.2. Übungen, Lesezeichen und Probetests werden beim Öffnen und bei wiederhergestellter Verbindung synchronisiert. Änderungen werden zuerst lokal gespeichert.
-- Unter **⋯** (App und Sicherung) lässt sich der Lernstand auch ohne Installation sichern und wiederherstellen. Beim selben laufenden Probetest ergänzt der Import fehlende Antworten. Bei Konflikten bleibt die Auswahl auf diesem Gerät erhalten. Die ursprüngliche Frist gilt weiter.
+- Unter **⋯** (App und Sicherung) lässt sich der Lernstand auch ohne Installation als Text kopieren und durch Einfügen wiederherstellen. Beim selben laufenden Probetest ergänzt der Import fehlende Antworten. Bei Konflikten bleibt die Auswahl auf diesem Gerät erhalten. Die ursprüngliche Frist gilt weiter.
 
 Zum Testen der Installation oder des Offline-Modus die App über HTTPS oder `http://localhost` öffnen, beispielsweise mit `python3 -m http.server 8000` und `http://localhost:8000/`.
 
