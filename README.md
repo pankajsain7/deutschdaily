@@ -97,7 +97,7 @@ Die Synchronisierung von „Leben in Deutschland“ benötigt eine Upstash-kompa
 
 - Beim ersten Öffnen erscheint ein kurzer Hinweis, dass Pankaj die App gebaut hat. Danach merkt sich die App das in `localStorage` (`dd-lid-welcomed`).
 - Eine Startseite: gelernte Fragen, **Tägliche Runde**, **Probetest**, **Fehler üben**, **Gespeichert**, die vier Themen und **Alle Fragen**. **Fehler üben** erscheint erst, wenn es dort etwas gibt.
-- Nach mindestens zwei bisherigen Lerntagen zeigt die Startseite, bis wann voraussichtlich alle 310 Fragen einmal bearbeitet sind. Die Prognose nutzt den Durchschnitt der erstmals beantworteten Fragen über alle bisherigen Lerntage vor heute.
+- Ab dem zweiten Lerntag zeigt die Startseite, bis wann voraussichtlich alle 310 Fragen einmal bearbeitet sind. Die Prognose berücksichtigt alle Lerntage einschließlich heute und zählt jede Frage nur einmal.
 - **Tägliche Runde** übt bis zu zehn Fragen: zuerst fällige Wiederholungen (nach 1, 3, 7, 14 und 30 Tagen), dann neue Fragen in Katalogreihenfolge.
 - **Themen** sind die drei Bereiche des Orientierungskurses und die zehn Landesfragen für Baden-Württemberg, jeweils mit Fortschritt. **Alle Fragen** führt der Reihe nach durch alle 310 Katalogfragen. Jede Runde merkt sich ihre Position; der Pfeil oben links führt zurück zur Startseite.
 - **Fehler üben** wiederholt bis zu zehn offene Fehler aus Übungen und Probetests. In der Auswertung führt **Fehler üben** zu den falschen Antworten der jeweiligen Runde, sofern keine Fehlerrunde läuft.

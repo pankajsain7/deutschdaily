@@ -274,24 +274,24 @@ const LiDLearning = (() => {
 
   /** @param {LiDData} data @param {string} day @returns {string | null} */
   function completionEstimate(data, day = today()) {
-    const priorStudyDays = new Set();
-    const firstAnswerDays = /** @type {Map<string, string>} */ (new Map());
+    /** @type {Set<string>} */
+    const studyDays = new Set();
+    /** @type {Set<string>} */
+    const answeredIds = new Set();
 
     for (const { attempts } of data.rounds) {
       for (const attempt of attempts) {
         const { day: answeredOn, questionId } = attempt;
         if (answeredOn > day || !byId.has(questionId)) continue;
-        if (answeredOn < day) priorStudyDays.add(answeredOn);
-        const firstDay = firstAnswerDays.get(questionId);
-        if (!firstDay || answeredOn < firstDay) firstAnswerDays.set(questionId, answeredOn);
+        studyDays.add(answeredOn);
+        answeredIds.add(questionId);
       }
     }
 
-    const remaining = questions.length - firstAnswerDays.size;
-    if (priorStudyDays.size < 2 || remaining === 0) return null;
+    const remaining = questions.length - answeredIds.size;
+    if (studyDays.size < 2 || remaining === 0) return null;
 
-    const priorNewQuestions = [...firstAnswerDays.values()].filter(answeredOn => answeredOn < day).length;
-    const daysRemaining = Math.ceil(remaining * priorStudyDays.size / priorNewQuestions);
+    const daysRemaining = Math.ceil(remaining * studyDays.size / answeredIds.size);
     return addCalendarDays(day, daysRemaining);
   }
 

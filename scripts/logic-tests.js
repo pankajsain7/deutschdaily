@@ -1114,9 +1114,15 @@ async function testLiDCompletionEstimate() {
 
   let data = lid.startPractice(lid.blank(), 'all', randomUUID(), timestamp(-6));
   data = answer(answer(data, -6), -6);
-  assert.equal(lid.completionEstimate(answer(data, 0)), null, 'today does not count toward two prior study days');
+  assert.equal(lid.completionEstimate(answer(data, 1)), null, 'future answers do not count toward the two-day minimum');
   await render(data);
-  assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/, 'the home screen hides the estimate after one prior study day');
+  assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/, 'one study day is insufficient');
+
+  const secondDay = answer(data, 0);
+  assert.equal(lid.completionEstimate(secondDay), addDaysISO(205), 'today counts as the second study day');
+  assert(await LiDStore.importBackup(secondDay));
+  LiDView.refresh();
+  assert(root.innerHTML.includes(`<time datetime="${addDaysISO(205)}">`), 'importing today’s answers shows the estimate immediately');
 
   data = answer(data, -4);
   assert.equal(lid.completionEstimate(data), addDaysISO(205), 'the estimate starts after two prior study days');
@@ -1131,8 +1137,8 @@ async function testLiDCompletionEstimate() {
   data = answer(answer(answer(data, -1), -1), -1);
   assert.equal(lid.completionEstimate(data), addDaysISO(203), 'the estimate averages all four prior study days and rounds up');
   data = answer(data, 0);
-  const expectedDay = addDaysISO(202);
-  assert.equal(lid.completionEstimate(data), expectedDay, 'today’s answer reduces the remaining questions without changing the prior pace');
+  const expectedDay = addDaysISO(217);
+  assert.equal(lid.completionEstimate(data), expectedDay, 'today’s answers contribute to the average across all five study days');
   await render(data);
   const expectedLabel = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' })
     .format(new Date(`${expectedDay}T12:00:00`));
