@@ -1050,10 +1050,15 @@ async function testLiDCompletionEstimate() {
   };
 
   let data = lid.startPractice(lid.blank(), 'all', randomUUID(), timestamp(-6));
-  data = answer(answer(answer(data, -6), -6), -4);
-  assert.equal(lid.completionEstimate(answer(data, 0)), null, 'today does not count toward three prior study days');
+  data = answer(answer(data, -6), -6);
+  assert.equal(lid.completionEstimate(answer(data, 0)), null, 'today does not count toward two prior study days');
   await render(data);
-  assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/, 'the home screen hides the estimate with less than three prior study days');
+  assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/, 'the home screen hides the estimate after one prior study day');
+
+  data = answer(data, -4);
+  assert.equal(lid.completionEstimate(data), addDaysISO(205), 'the estimate starts after two prior study days');
+  await render(data);
+  assert.match(root.innerHTML, /voraussichtlich bis zum/, 'the home screen shows the estimate after two prior study days');
 
   const reviewId = randomUUID();
   const review = lid.startPractice(data, 'daily', reviewId, timestamp(-2));

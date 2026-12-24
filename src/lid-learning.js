@@ -288,7 +288,7 @@ const LiDLearning = (() => {
     }
 
     const remaining = questions.length - firstAnswerDays.size;
-    if (priorStudyDays.size < 3 || remaining === 0) return null;
+    if (priorStudyDays.size < 2 || remaining === 0) return null;
 
     const priorNewQuestions = [...firstAnswerDays.values()].filter(answeredOn => answeredOn < day).length;
     const daysRemaining = Math.ceil(remaining * priorStudyDays.size / priorNewQuestions);
