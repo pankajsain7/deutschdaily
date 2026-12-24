@@ -460,6 +460,12 @@ body {
   scroll-margin-top: 64px;
 }
 
+.lid-catalog-id {
+  display: block;
+  margin-bottom: 4px;
+  letter-spacing: 0.04em;
+}
+
 .lid-figures {
   margin: 0 0 18px;
   text-align: center;

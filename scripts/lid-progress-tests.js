@@ -87,7 +87,7 @@ async function testConcurrentPractice({ lid, sync, store }) {
   }
 }
 
-async function testBackup({ lid, store }) {
+async function testBackup({ lid, store, sync }) {
   const initial = lid.startExam(lid.blank(), examId, start, () => 0.5);
   const local = lid.selectExam(initial, examId, 0, 0, start);
   await store.update(() => local);
@@ -104,7 +104,10 @@ async function testBackup({ lid, store }) {
   assert.match(messages.pop(), /beibehalten/);
   const before = structuredClone(store.read().exam);
   for (const diff of [{ deadline: before.deadline + 1 }, { questionIds: [...before.questionIds].reverse() }]) {
-    assert(await restore({ ...incoming, exam: { ...incoming.exam, ...diff } }));
+    const incompatible = { ...incoming, exam: { ...incoming.exam, ...diff } };
+    assert.deepEqual(sync.mergeProgress(sync.baselineOf(initial), local, incompatible).exam, local.exam,
+      'sync never transfers selections across incompatible exam orders or deadlines');
+    assert(await restore(incompatible));
     assert.deepEqual(structuredClone(store.read().exam), before);
     assert.match(messages.pop(), /Probetest/);
   }
@@ -114,12 +117,131 @@ async function testBackup({ lid, store }) {
   assert.match(messages.pop(), /Probetest.*Übungsrunden/);
 }
 
+function answerCurrent(lid, data, now, correct = true) {
+  const { id, items, index } = data.practice;
+  const { answer } = lid.byId.get(items[index].questionId);
+  const checked = lid.checkPractice(data, id, index, correct ? answer : (answer + 1) % 4, now);
+  return lid.nextPractice(checked, id, index, now);
+}
+
+async function testDailyProgress({ lid, store, sync }) {
+  const now = Date.now();
+  const dailyId = '4'.repeat(32);
+  const daily = data => lid.startPractice(data, 'daily', dailyId, now);
+  const ids = data => Array.from(data.practice.items, item => item.questionId);
+  const catalog = Array.from(lid.questions, question => question.id);
+  const initial = daily(lid.blank());
+  let exam = lid.startExam(initial, examId, now, () => 0.999);
+  exam = lid.selectExam(exam, examId, 0, lid.questions[0].answer, now);
+  assert.deepEqual(ids(exam), catalog.slice(0, 10), 'unsubmitted choices do not affect practice');
+  exam = lid.finishExam(exam, examId, now);
+  assert.deepEqual(ids(exam), catalog.slice(1, 11), 'unanswered exam questions remain new');
+  const topic = answerCurrent(lid, lid.startPractice(exam, 'society', practiceId, now), now, false);
+  assert.deepEqual(ids(daily(topic)), catalog.slice(2, 12), 'even an incorrect topic answer counts as attempted');
+  let all = lid.startPractice(lid.blank(), 'all', practiceId, now);
+  for (let i = 0; i < 6; i++) all = answerCurrent(lid, all, now);
+  const expected = catalog.slice(6, 16);
+  assert.deepEqual(ids(daily(all)), expected);
+  const parked = { ...all, rounds: [...initial.rounds, ...all.rounds], parkedPractices: [initial.practice] };
+  assert.deepEqual(ids(daily(parked)), expected, 'a paused daily round skips answers from Alle Fragen');
+  assert.deepEqual(ids(daily(lid.readData(structuredClone(parked)))), expected);
+
+  const checked = lid.checkPractice(initial, dailyId, 0, lid.questions[0].answer, now);
+  await store.update(() => checked);
+  const backup = JSON.parse(JSON.stringify(all));
+  assert(await store.importBackup(backup));
+  const restored = store.read();
+  assert.equal(restored.practice.index, 0, 'feedback is preserved');
+  assert.deepEqual(ids(restored), [catalog[0], ...expected.slice(0, 9)], 'import refreshes only pending IDs');
+  assert.equal(restored.parkedPractices[0].index, 6);
+  assert(await store.importBackup(backup));
+  assert.deepEqual(store.read(), restored, 'reimport does not change the queue or duplicate attempts');
+  const merged = sync.mergeProgress(sync.baselineOf(lid.blank()), checked, all);
+  assert.deepEqual(ids(merged), ids(restored), 'sync uses the same question IDs as backup import');
+
+  const other = answerCurrent(lid, daily(parked), now + 1);
+  for (const [a, b] of [[checked, other], [other, checked]]) {
+    const synced = sync.mergeProgress(sync.baselineOf(initial), a, b);
+    await store.update(() => a);
+    assert(await store.importBackup(b));
+    assert(await store.importBackup(b));
+    for (const state of [synced, store.read()]) {
+      const history = state.rounds.find(round => round.id === dailyId);
+      assert.deepEqual(Array.from(history.attempts, item => item.questionId), ['de-001', 'de-007'],
+        'different answers at the same position survive either merge order exactly once');
+      assert.equal(lid.progress(state).perQuestion.size, 7);
+      assert.equal(lid.startPractice(state, 'daily', '7'.repeat(32), now).practice.items[0].questionId, 'de-008');
+    }
+  }
+
+  let partial = answerCurrent(lid, initial, now);
+  partial = lid.startPractice(partial, 'all', practiceId, now);
+  for (let i = 0; i < 6; i++) partial = answerCurrent(lid, partial, now);
+  partial = daily(partial);
+  assert.equal(partial.practice.index, 1);
+  assert.deepEqual(ids(partial), [catalog[0], ...expected.slice(0, 9)]);
+  while (partial.practice.id === dailyId) partial = answerCurrent(lid, partial, now);
+  assert.equal(partial.practice.index, 6, 'daily practice leaves the catalog cursor alone');
+  assert.deepEqual(ids(daily(partial)), catalog.slice(15, 25));
+}
+
+async function testFirstPass({ lid, store }) {
+  const tomorrow = start + 86400000;
+  const catalog = Array.from(lid.questions, item => item.id);
+  const queue = data => Array.from(data.practice.items, item => item.questionId);
+  const daily = data => lid.startPractice(data, 'daily', '5'.repeat(32), tomorrow);
+  let all = lid.startPractice(lid.blank(), 'all', practiceId, start);
+  for (let i = 0; i < 307; i++) all = answerCurrent(lid, all, start, i % 3 !== 0);
+  assert.deepEqual(queue(daily(all)), ['bw-08', 'bw-09', 'bw-10'],
+    'neither due errors nor correct reviews fill the final short round');
+  let exhausted = lid.startPractice(daily(all), 'all', practiceId, start);
+  for (let i = 0; i < 3; i++) exhausted = answerCurrent(lid, exhausted, start);
+  assert.equal(exhausted.practice, null, 'the last pending daily question was completed in another mode');
+  assert.equal(exhausted.parkedPractices.length, 0);
+  await store.update(() => daily(all));
+  const exported = JSON.parse(JSON.stringify(store.backup()));
+  await store.update(() => lid.blank());
+  assert(await store.importBackup(exported));
+  assert.deepEqual(queue(store.read()), catalog.slice(307));
+  const before = store.read();
+  for (const diff of [{ questionId: 'bw-11' }, { questionId: 'de-310' }, { questionId: 'bw-10' },
+    { questionId: 'de-01' }, { questionId: 1 }, { retry: true }]) {
+    const invalid = structuredClone(exported);
+    Object.assign(invalid.rounds[0].attempts[0], diff);
+    assert.equal(await store.importBackup(invalid), false, 'mismatched backup IDs must be rejected');
+    assert.equal(store.read(), before);
+  }
+  let state = store.read();
+  for (let i = 0; i < 3; i++) state = answerCurrent(lid, state, tomorrow, false);
+  assert.equal(lid.progress(state).perQuestion.size, 310);
+  assert.deepEqual(state.practice, all.practice);
+  const reviews = lid.startPractice(state, 'daily', '6'.repeat(32), tomorrow);
+  assert.equal(queue(reviews).length, 10);
+  assert(queue(reviews).every(id => catalog.indexOf(id) < 307));
+  assert.deepEqual(Array.from(lid.readData(structuredClone(state)).rounds.flatMap(
+    round => round.attempts.map(item => item.questionId))), catalog, 'all 310 IDs survive exactly once');
+
+  // A full first pass spread over multiple dates must still visit each catalog ID once.
+  const sequence = [];
+  let data = lid.blank();
+  for (let day = 0; day < 31; day++) {
+    const now = start + day * 86400000;
+    data = lid.startPractice(data, 'daily', String(day + 1).padStart(32, '0'), now);
+    sequence.push(...queue(data));
+    for (let i = 0; i < 10; i++) data = answerCurrent(lid, data, now, i !== 0);
+    data = lid.readData(structuredClone(data), now);
+  }
+  assert.deepEqual(sequence, catalog);
+}
+
 async function testLiDProgress() {
   const app = loadApp();
   testCatalogUpgrade(app);
   await testConcurrentPractice(app);
   await testBackup(app);
-  console.log('LiD catalog upgrade, grade, sync and backup tests passed');
+  await testDailyProgress(loadApp());
+  await testFirstPass(loadApp());
+  console.log('LiD catalog upgrade, grade, first pass, sync and backup tests passed');
 }
 
 module.exports = testLiDProgress;

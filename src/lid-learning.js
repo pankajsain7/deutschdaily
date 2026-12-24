@@ -45,6 +45,8 @@ const LiDLearning = (() => {
     ['de-206', 'e8305f586e3c710a'],
     ['de-216', '07c512363e315afc'],
   ]);
+  const revisionOwners = new Map(questions.map(({ id, revision }) => [revision, id]));
+  for (const [id, revision] of previousRevisions) revisionOwners.set(revision, id);
   const ready = !!edition && generalIds.length === 300 && stateIds.length === 10 && byId.size === 310;
   const topics = /** @type {const} */ ([
     { mode: 'politics', label: 'Politik in der Demokratie' },
@@ -97,20 +99,27 @@ const LiDLearning = (() => {
   const validTimestamp = value => Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000;
   const validQuestionId = value => typeof value === 'string' && /^(?:de-(?:00[1-9]|0[1-9][0-9]|[12][0-9]{2}|300)|bw-(?:0[1-9]|10))$/.test(value);
   const validRoundId = value => typeof value === 'string' && /^[a-f0-9-]{16,40}$/.test(value);
+  /** @param {{ questionId: string, retry: boolean }} item */
+  const attemptKey = item => item.questionId + (item.retry ? '/retry' : '');
 
   function normalizeRound(raw) {
     if (!raw || !validRoundId(raw.id) || !modes.includes(raw.mode) || !Array.isArray(raw.attempts)) return null;
     const isExam = raw.mode === 'exam';
-    if (raw.attempts.length > (isExam ? examSize : practiceLimits[raw.mode])) return null;
+    // Offline copies can contribute different IDs to the same daily history.
+    // Active queues still have their own smaller limit in readPractice.
+    const limit = raw.mode === 'daily' ? questions.length * 2 : isExam ? examSize : practiceLimits[raw.mode];
+    if (raw.attempts.length > limit) return null;
     const seen = new Set();
     const attempts = [];
     for (const item of raw.attempts) {
-      if (!item || !validQuestionId(item.questionId) || !/^[a-f0-9]{16}$/.test(item.revision)
+      if (!item || !validQuestionId(item.questionId) || typeof item.revision !== 'string' || !/^[a-f0-9]{16}$/.test(item.revision)
         || !validChoice(item.choice) || typeof item.correct !== 'boolean' || !validTimestamp(item.at)
         || typeof item.retry !== 'boolean' || (isExam && item.retry)) return null;
       const day = normalizeDateKey(item.day);
-      const key = item.questionId + (item.retry ? '/retry' : '');
-      if (!day || seen.has(key)) return null;
+      const key = attemptKey(item);
+      if (!day || seen.has(key) || (item.retry && !seen.has(item.questionId))) return null;
+      const owner = revisionOwners.get(item.revision);
+      if (owner && owner !== item.questionId) return null;
       seen.add(key);
       const question = byId.get(item.questionId);
       const revision = question && compatibleEditions.has(edition) && previousRevisions.get(item.questionId) === item.revision
@@ -144,18 +153,28 @@ const LiDLearning = (() => {
   /** @param {LiDRound} current @param {LiDRound} candidate @returns {LiDRound} */
   function mergeRound(current, candidate) {
     if (current.mode !== candidate.mode) return current;
-    if (!!current.completion !== !!candidate.completion) return current.completion ? current : candidate;
+    if (current.mode !== 'daily' && !!current.completion !== !!candidate.completion) return current.completion ? current : candidate;
     if (current.mode === 'exam') return current;
     const [longer, shorter] = current.attempts.length >= candidate.attempts.length
       ? [current, candidate] : [candidate, current];
+    const answers = new Map(longer.attempts.map(answer => [attemptKey(answer), answer]));
     // Two devices can answer the same question offline. Break timestamp ties by
     // option index so exchanging the two copies leads to the same selection.
-    const attempts = longer.attempts.map((answer, i) => {
-      const other = shorter.attempts[i];
-      if (!other || answer.questionId !== other.questionId || answer.retry !== other.retry
-        || answer.revision !== other.revision) return answer;
-      return other.at > answer.at || (other.at === answer.at && other.choice > answer.choice) ? other : answer;
-    });
+    for (const other of shorter.attempts) {
+      const key = attemptKey(other);
+      const answer = answers.get(key);
+      if (!answer) {
+        if (current.mode === 'daily') answers.set(key, other);
+      } else if (answer.revision === other.revision &&
+        (other.at > answer.at || (other.at === answer.at && other.choice > answer.choice))) {
+        answers.set(key, other);
+      }
+    }
+    const attempts = [...answers.values()];
+    if (current.mode === 'daily' && shorter.attempts.some((item, i) => attemptKey(item) !== attemptKey(longer.attempts[i]))) {
+      // Neither cursor describes both branches. Keep their history in a stable order.
+      attempts.sort((a, b) => Number(a.retry) - Number(b.retry) || a.at - b.at || a.questionId.localeCompare(b.questionId));
+    }
     const completion = (candidate.completion?.at ?? 0) > (current.completion?.at ?? 0) ? candidate.completion : current.completion;
     return { ...longer, attempts, completion };
   }
@@ -203,7 +222,7 @@ const LiDLearning = (() => {
     for (const [index, item] of raw.items.entries()) {
       if (!item || !byId.has(item.questionId) || typeof item.retry !== 'boolean') return null;
       if (isTopicRound && topicById.get(item.questionId) !== round.mode) return null;
-      const key = item.questionId + (item.retry ? '/retry' : '');
+      const key = attemptKey(item);
       if (seen.has(key) || (item.retry && !seen.has(item.questionId))) return null;
       const attempt = round.attempts[index];
       if (attempt && (attempt.questionId !== item.questionId || attempt.retry !== item.retry)) return null;
@@ -227,7 +246,7 @@ const LiDLearning = (() => {
     };
   }
 
-  function readData(raw) {
+  function readData(raw, now = Date.now()) {
     const rounds = readRounds(raw);
     if (!rounds) return null;
     const rawParked = Array.isArray(raw.parkedPractices) ? raw.parkedPractices : [raw.pausedPractice];
@@ -244,14 +263,14 @@ const LiDLearning = (() => {
     const [practice = null, ...parkedPractices] = practices.values();
     const exam = readExam(raw.exam, rounds);
     const activeIds = new Set([practice?.id, ...parkedPractices.map(item => item.id), exam?.id]);
-    return {
+    return refreshDaily({
       version: 1,
       rounds: rounds.filter(round => round.attempts.length || round.completion || activeIds.has(round.id)),
       practice,
       parkedPractices,
       exam,
       savedQuestionIds: readSavedQuestionIds(raw.savedQuestionIds),
-    };
+    }, now);
   }
 
   function replaceRound(data, updated) {
@@ -382,6 +401,41 @@ const LiDLearning = (() => {
     return result;
   }
 
+  /** @param {ReturnType<typeof progress>} stats @returns {string[]} */
+  function dailyIds(stats) {
+    const unseen = questions.filter(question => !stats.perQuestion.has(question.id));
+    if (unseen.length) return unseen.map(question => question.id);
+    return stats.due.map(item => item.question.id);
+  }
+
+  /** Reconcile the pending queue after other modes, imports or sync have added answers.
+   * @param {LiDData} data @param {number} now @returns {LiDData} */
+  function refreshDaily(data, now) {
+    const round = findPractice(data, 'daily');
+    if (!round) return data;
+    const active = data.practice?.id === round.id;
+    const practice = active ? data.practice : data.parkedPractices.find(item => item.id === round.id);
+    const count = round.attempts.length;
+    const answered = practice.items.slice(0, count);
+    const eligible = new Set(dailyIds(progress(data, dateKey(now))));
+    for (const item of answered) eligible.delete(item.questionId);
+    const pending = practice.items.slice(count).filter(item => eligible.has(item.questionId));
+    const capacity = Math.max(0, batchSize - answered.filter(item => !item.retry).length);
+    if (pending.length + count === practice.items.length && pending.length <= capacity) return data;
+    for (const item of pending) eligible.delete(item.questionId);
+    const replacements = [...eligible].slice(0, Math.max(0, capacity - pending.length))
+      .map(questionId => ({ questionId, retry: false }));
+    const items = [...answered, ...pending.slice(0, capacity), ...replacements];
+    if (practice.index >= items.length) {
+      // There is no next question. Keep graded history without reopening the last answer.
+      return stopPractice(data, round.id);
+    }
+    const updated = { ...practice, items };
+    return active ? { ...data, practice: updated } : {
+      ...data, parkedPractices: data.parkedPractices.map(item => item.id === round.id ? updated : item),
+    };
+  }
+
   function exerciseIds(mode, data, day) {
     if (mode === 'all') return questions.map(question => question.id);
     const topicIds = idsByTopic.get(mode);
@@ -391,11 +445,7 @@ const LiDLearning = (() => {
       return [...stats.openErrors].sort((a, b) => a.lastAttempt - b.lastAttempt)
         .slice(0, batchSize).map(item => item.question.id);
     }
-    if (mode !== 'daily') return [];
-    const dueIds = stats.due.slice(0, batchSize).map(item => item.question.id);
-    const newIds = questions.filter(question => !stats.perQuestion.has(question.id))
-      .slice(0, batchSize - dueIds.length).map(question => question.id);
-    return [...dueIds, ...newIds];
+    return mode === 'daily' ? dailyIds(stats).slice(0, batchSize) : [];
   }
 
   /** @param {LiDData} data @param {LiDMode} mode @param {string} id @param {string[]} ids */
@@ -428,7 +478,8 @@ const LiDLearning = (() => {
     if (!ready) return data;
     const round = findPractice(data, mode);
     if (!round) return beginPractice(data, mode, id, exerciseIds(mode, data, dateKey(now)));
-    return resumePractice(data, round.id);
+    const resumed = resumePractice(data, round.id);
+    return mode === 'daily' ? refreshDaily(resumed, now) : resumed;
   }
 
   /** @param {LiDRound} round @returns {string[]} */
@@ -454,10 +505,11 @@ const LiDLearning = (() => {
     if (round.attempts[index]) return data;
     const item = practice.items[index];
     const attempt = makeAttempt(item.questionId, choice, item.retry, now);
-    return {
+    const updated = {
       ...data,
       rounds: replaceRound(data, { ...round, attempts: [...round.attempts, attempt] }),
     };
+    return round.mode === 'daily' ? updated : refreshDaily(updated, now);
   }
 
   function nextPractice(data, id, index, now = Date.now()) {
@@ -473,9 +525,12 @@ const LiDLearning = (() => {
   }
 
   function stopPractice(data, id) {
-    if (data.practice?.id !== id) return data;
+    const active = data.practice?.id === id;
+    if (!active && !data.parkedPractices.some(item => item.id === id)) return data;
     return {
-      ...data, practice: data.parkedPractices.at(-1) ?? null, parkedPractices: data.parkedPractices.slice(0, -1),
+      ...data,
+      practice: active ? data.parkedPractices.at(-1) ?? null : data.practice,
+      parkedPractices: active ? data.parkedPractices.slice(0, -1) : data.parkedPractices.filter(item => item.id !== id),
       rounds: data.rounds.filter(round => round.id !== id || round.attempts.length),
     };
   }
@@ -508,9 +563,9 @@ const LiDLearning = (() => {
       at, reason: now >= exam.deadline ? 'expired' : 'submitted', unanswered,
       questionIds: exam.questionIds, elapsedMs: Math.max(0, at - (exam.deadline - examTime)),
     };
-    return {
+    return refreshDaily({
       ...data, exam: null, rounds: replaceRound(data, { id, mode: 'exam', attempts, completion }),
-    };
+    }, now);
   }
 
   function selectExam(data, id, index, choice, now = Date.now()) {
@@ -540,7 +595,7 @@ const LiDLearning = (() => {
   }
 
   return {
-    questions, byId, ready, blank, batchSize, examSize, examRules, progress, completionEstimate, topics, topicProgress,
+    questions, byId, ready, blank, batchSize, examSize, examRules, progress, dailyIds, completionEstimate, topics, topicProgress,
     readData, readRounds, mergeRounds,
     readSavedQuestionIds, toggleSavedQuestion,
     startPractice, findPractice, startMissedPractice, missedQuestionIds, checkPractice, nextPractice, stopPractice,
@@ -672,5 +727,5 @@ const LiDStore = (() => {
     return syncBase;
   }
 
-  return { key, read, update, backup, importBackup, baseline, warning: () => warning };
+  return { key, read, update, backup, importBackup, sameExam, baseline, warning: () => warning };
 })();

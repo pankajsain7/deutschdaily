@@ -861,10 +861,9 @@ async function testLiD() {
     lid.questions.slice(0, 10).map(question => question.id), 'the first daily round starts at the beginning of the catalog');
 
   const daily = lid.startPractice(data, 'daily', roundId(5), timestamp(11));
-  const dueIds = lid.progress(data, days(11)).due.map(item => item.question.id);
-  const newIds = lid.questions.slice(0, 10 - dueIds.length).map(question => question.id);
-  assert.deepEqual(daily.practice.items.map(item => item.questionId), [...dueIds, ...newIds],
-    'due reviews precede new questions in catalog order');
+  assert.equal(lid.progress(data, days(11)).due.length, 10);
+  assert.deepEqual(daily.practice.items, firstDaily.practice.items,
+    'correct answers wait for the full first pass even when reviews are due');
   const dailyAnswer = lid.byId.get(daily.practice.items[0].questionId).answer;
   assert.equal(lid.checkPractice(daily, roundId(5), 0, (dailyAnswer + 1) % 4, timestamp(11)).practice.items.length, 10);
   const separate = lid.startPractice(daily, 'all', roundId(6), timestamp(11));
@@ -883,6 +882,11 @@ async function testLiD() {
   assert.equal(all.practice, null);
   assert.equal(lid.readData(JSON.parse(JSON.stringify(all))).rounds[0].attempts.length, 310);
   assert.equal(lid.progress(all).openErrors.length, 1, 'a catalog miss carries over to mistake practice');
+  assert.equal(lid.startPractice(all, 'daily', roundId(8), start).practice, null);
+  const afterCoverage = lid.startPractice(all, 'daily', roundId(8), timestamp(1));
+  assert.deepEqual(afterCoverage.practice.items.map(item => item.questionId),
+    lid.progress(all, days(1)).due.slice(0, 10).map(item => item.question.id),
+    'scheduled reviews resume once the whole catalog has been attempted');
 
   const old = JSON.parse(JSON.stringify(data));
   old.rounds.forEach(round => round.attempts.forEach(item => {
@@ -1024,8 +1028,8 @@ function mountLiDForTest() {
     const trigger = { ...makeElement(), dataset: { lidAction, value }, closest: selector => selector === '.lid-bookmark-row' ? row : owner };
     return events.get('click')({ target: { closest: () => trigger } });
   };
-  const submit = (id, choice) => events.get('submit')({
-    target: { matches: selector => selector === '.lid-exercise-form', dataset: { lidRound: id, index: '0' } },
+  const submit = (id, choice, questionId = root.innerHTML.match(/data-question-id="([^"]+)"/)?.[1]) => events.get('submit')({
+    target: { matches: selector => selector === '.lid-exercise-form', dataset: { lidRound: id, index: '0', questionId } },
     submitter: { name: 'lid-choice', value: String(choice) },
     preventDefault: () => {},
   });
@@ -1130,7 +1134,7 @@ async function testLiDCompletionEstimate() {
   assert.match(root.innerHTML, /voraussichtlich bis zum/, 'the home screen shows the estimate after two prior study days');
 
   const reviewId = randomUUID();
-  const review = lid.startPractice(data, 'daily', reviewId, timestamp(-2));
+  const review = lid.startPractice(data, 'politics', reviewId, timestamp(-2));
   data = lid.stopPractice(answer(review, -2), reviewId);
   assert.equal(lid.completionEstimate(data), addDaysISO(307), 'a review-only day counts with zero new questions');
 
@@ -1164,6 +1168,7 @@ async function testLiDErrorTraining() {
   await click('start-practice', 'state');
   const practice = LiDStore.read().practice;
   assert.match(root.innerHTML, />1\/10</);
+  assert.match(root.innerHTML, /lid-catalog-id">301</, 'state question numbers continue after the general catalog');
 
   const correct = LiDLearning.byId.get(practice.items[0].questionId).answer;
   await submit(practice.id, (correct + 1) % 4);
@@ -1350,6 +1355,9 @@ async function testLiDPracticeFeedback() {
   await LiDStore.update(() => data);
   await click('start-practice', 'all');
   assert.equal(root.innerHTML.match(/class="lid-en"/g).length, 1, 'numeric options need no translation');
+  assert.match(root.innerHTML, /lid-catalog-id">24</);
+  await submit(id, 3, 'de-001');
+  assert.equal(LiDStore.read().rounds[0].attempts.length, 0, 'a stale form cannot grade a different question at index zero');
   const calls = [];
   root.querySelector = selector => {
     if (selector === '[data-lid-action="next-practice"]') return {

@@ -34,7 +34,9 @@ const lidSync = (() => {
 
   function mergeExam(base, local, remote) {
     if (!local || !remote || local.id !== remote.id) return pick(base, local, remote);
-    const previous = base?.id === local.id ? base : null;
+    // Selection indexes are portable only when both copies use the same question order.
+    if (!LiDStore.sameExam(local, remote)) return local;
+    const previous = LiDStore.sameExam(local, base) ? base : null;
     return {
       ...remote,
       index: pick(previous?.index ?? 0, local.index, remote.index),

@@ -24,6 +24,7 @@ const LiDView = (() => {
   let showEnglish = false;
   try { showEnglish = localStorage.getItem(englishKey) === '1'; } catch {}
 
+  const questionNumbers = new Map(LiDLearning.questions.map(({ id }, index) => [id, index + 1]));
   const promptCounts = new Map();
   for (const { prompt } of LiDLearning.questions) promptCounts.set(prompt, (promptCounts.get(prompt) ?? 0) + 1);
   const deferredSolution = '<p class="lid-sub">Lösung nach dem Probetest verfügbar.</p>';
@@ -105,8 +106,9 @@ const LiDView = (() => {
     const saved = data.savedQuestionIds.length;
     const [last] = completedExams(data);
     const daily = LiDLearning.findPractice(data, 'daily');
-    const reviews = Math.min(stats.due.length, LiDLearning.batchSize);
-    const fresh = Math.min(LiDLearning.batchSize - reviews, total - stats.perQuestion.size);
+    const batch = LiDLearning.dailyIds(stats).slice(0, LiDLearning.batchSize);
+    const reviews = batch.filter(id => stats.perQuestion.has(id)).length;
+    const fresh = batch.length - reviews;
     const dailyNote = daily ? `Fortsetzen · ${daily.attempts.length} beantwortet`
       : [reviews && plural(reviews, 'Wiederholung', 'Wiederholungen'), fresh && plural(fresh, 'neue Frage', 'neue Fragen')].filter(Boolean).join(' · ');
 
@@ -131,7 +133,7 @@ const LiDView = (() => {
       </ul>
       <h2>Themen</h2>
       <ul class="lid-list">
-        ${row({ label: 'Alle Fragen', action: 'start-practice', value: 'all', icon: 'all', meta: total })}
+        ${row({ label: 'Alle Fragen', action: 'start-practice', value: 'all', icon: 'all', meta: `${stats.perQuestion.size}/${total}` })}
         ${LiDLearning.topicProgress(data).map(({ mode, label, total: count, answered }) => row({
           label, action: 'start-practice', value: mode, icon: mode, meta: `${answered}/${count}`, extra: bar(answered, count),
         })).join('')}
@@ -140,7 +142,7 @@ const LiDView = (() => {
 
   /** @param {LiDData} data @param {typeof LiDLearning.questions[number]} question */
   function savedQuestion(data, question) {
-    const number = promptCounts.get(question.prompt) > 1 ? `${Number(question.id.slice(3))}. ` : '';
+    const number = promptCounts.get(question.prompt) > 1 ? `${questionNumbers.get(question.id)}. ` : '';
     const prompt = number + escapeHtml(question.prompt);
     const content = inExam(data, question.id)
       ? `<div><p class="lid-prompt">${prompt}</p>${deferredSolution}</div>`
@@ -201,7 +203,8 @@ const LiDView = (() => {
   /** @param {'practice' | 'checked' | 'exam'} mode */
   function questionContent(question, choice = null, mode = 'exam') {
     return `<fieldset class="lid-question-fieldset">
-      <legend id="lid-heading" tabindex="-1">${escapeHtml(question.prompt)}${mode === 'exam' ? '' : englishLine(english(question)?.q)}</legend>
+      <legend id="lid-heading" tabindex="-1"><span class="lid-step lid-catalog-id">${questionNumbers.get(question.id)}</span>
+        ${escapeHtml(question.prompt)}${mode === 'exam' ? '' : englishLine(english(question)?.q)}</legend>
       ${figures(question)}
       ${options(question, choice, mode)}
     </fieldset>`;
@@ -227,7 +230,7 @@ const LiDView = (() => {
         ${english(question) ? englishButton() : ''}
         ${bookmarkButton(question.id, data.savedQuestionIds.includes(question.id))}
       </div>
-      <form class="lid-exercise-form" data-lid-round="${id}" data-index="${index}">
+      <form class="lid-exercise-form" data-lid-round="${id}" data-index="${index}" data-question-id="${question.id}">
         ${questionContent(question, answer?.choice, answer ? 'checked' : 'practice')}
         ${answer ? `<p id="lid-feedback" class="sr-only"><strong>${answer.correct ? 'Richtig' : 'Falsch'}</strong></p>
           <button type="button" class="lid-button lid-button-primary" data-lid-action="next-practice" data-value="" aria-describedby="lid-feedback">Weiter</button>` : ''}
@@ -528,7 +531,8 @@ const LiDView = (() => {
       const index = Number(form.dataset.index);
       const data = await LiDStore.update(current => {
         const item = current.practice?.items[index];
-        if (item && inExam(current, item.questionId)) return current;
+        // A sync or another tab can replace a pending question at the same index.
+        if (!item || item.questionId !== form.dataset.questionId || inExam(current, item.questionId)) return current;
         return LiDLearning.checkPractice(current, form.dataset.lidRound, index, Number(choice.value));
       });
       if (screen !== 'practice') return;
