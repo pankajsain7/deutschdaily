@@ -82,6 +82,8 @@ Leben in Deutschland saves its progress separately in `dd_lid_v1`. Copy or paste
 
 The text backup stores each round's ID, mode, attempts and completion, plus bookmarks and unfinished sessions. Each attempt includes the question ID, revision, selected option (0–3, or `null` for a revealed practice solution), correctness, local study day, timestamp in milliseconds and retry flag. Mock exam answers are graded at submission or expiry. Blank exam questions remain separate. The app rebuilds learning status and review dates from the history and merges repeat imports by round and question.
 
+When an older mistake would reopen a question already learned on either device, the merge keeps the mistake in history and marks the later correct answer with `learned: true`. The app compares answer timestamps for each question. A newer mistake still resets that question and requires correct answers on two different study days.
+
 ## Installieren und offline üben
 
 - **iPhone und iPad**. In Safari **Teilen** und **Zu Home-Bildschirm hinzufügen** wählen. Falls angezeigt, **Als Web-App öffnen** aktivieren und **Hinzufügen** antippen. Die Schritte stehen auch auf der Startseite unter **⋯** (App und Sicherung).

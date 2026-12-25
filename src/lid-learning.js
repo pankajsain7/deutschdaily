@@ -2,7 +2,7 @@
 /** @typedef {LiDGeneralTopic | 'state'} LiDTopic */
 /** @typedef {'all' | 'daily' | 'errors' | LiDTopic} LiDPracticeMode */
 /** @typedef {LiDPracticeMode | 'exam'} LiDMode */
-/** @typedef {{ questionId: string, revision: string, choice: number | null, correct: boolean, at: number, day: string, retry: boolean }} LiDAttempt */
+/** @typedef {{ questionId: string, revision: string, choice: number | null, correct: boolean, at: number, day: string, retry: boolean, learned?: true }} LiDAttempt */
 /** @typedef {{ at: number, reason: 'finished' | 'submitted' | 'expired', unanswered: string[], questionIds?: string[], elapsedMs?: number }} LiDCompletion */
 /** @typedef {{ id: string, mode: LiDMode, attempts: LiDAttempt[], completion: LiDCompletion | null }} LiDRound */
 /** @typedef {{ id: string, edition: string, index: number, items: { questionId: string, retry: boolean }[] }} LiDPractice */
@@ -127,7 +127,10 @@ const LiDLearning = (() => {
       const revision = question && compatibleEditions.has(edition) && previousRevisions.get(item.questionId) === item.revision
         ? question.revision : item.revision;
       const correct = question?.revision === revision ? item.choice === question.answer : item.correct;
-      attempts.push({ questionId: item.questionId, revision, choice: item.choice, correct, at: item.at, day, retry: item.retry });
+      /** @type {LiDAttempt} */
+      const attempt = { questionId: item.questionId, revision, choice: item.choice, correct, at: item.at, day, retry: item.retry };
+      if (item.learned === true && correct && !item.retry && question?.revision === revision) attempt.learned = true;
+      attempts.push(attempt);
     }
     let completion = null;
     if (raw.completion != null) {
@@ -156,8 +159,7 @@ const LiDLearning = (() => {
   function mergeRound(current, candidate) {
     if (current.mode !== candidate.mode) return current;
     const dynamic = current.mode === 'daily' || current.mode === 'errors';
-    if (!dynamic && !!current.completion !== !!candidate.completion) return current.completion ? current : candidate;
-    if (current.mode === 'exam') return current;
+    if (current.mode === 'exam') return candidate.completion && !current.completion ? candidate : current;
     const [longer, shorter] = current.attempts.length >= candidate.attempts.length
       ? [current, candidate] : [candidate, current];
     const answers = new Map(longer.attempts.map(answer => [attemptKey(answer), answer]));
@@ -189,7 +191,35 @@ const LiDLearning = (() => {
       const current = byRound.get(candidate.id);
       byRound.set(candidate.id, current ? mergeRound(current, candidate) : candidate);
     }
-    return [...byRound.values()];
+    const rounds = [...byRound.values()];
+    return existing.length && incoming.length ? preserveLearnedAnswers(rounds, existing, incoming) : rounds;
+  }
+
+  /** @param {LiDRound[]} rounds @param {LiDRound[]} existing @param {LiDRound[]} incoming @returns {LiDRound[]} */
+  function preserveLearnedAnswers(rounds, existing, incoming) {
+    // Replaying an independent, older miss can turn earned credit into a first
+    // correction. Persist that credit on the actual answer, never on a counter.
+    const pending = progress({ rounds }).openErrors.filter(record => record.recovered);
+    if (!pending.length) return rounds;
+    const sources = [progress({ rounds: existing }), progress({ rounds: incoming })];
+    /** @type {Map<string, number>} */
+    const earned = new Map();
+    for (const { question, lastMissAt } of pending) {
+      for (const source of sources) {
+        const record = source.perQuestion.get(question.id);
+        if (source.learnedIds.has(question.id) && record.lastCorrectAt > lastMissAt) {
+          earned.set(question.id, Math.max(earned.get(question.id) ?? 0, record.lastCorrectAt));
+        }
+      }
+    }
+    if (!earned.size) return rounds;
+    return rounds.map(round => ({
+      ...round,
+      attempts: round.attempts.map(attempt =>
+        attempt.correct && !attempt.retry && earned.get(attempt.questionId) === attempt.at
+          && byId.get(attempt.questionId)?.revision === attempt.revision
+          ? { ...attempt, learned: true } : attempt),
+    }));
   }
 
   function readRounds(raw) {
@@ -317,6 +347,7 @@ const LiDLearning = (() => {
     return addCalendarDays(day, daysRemaining);
   }
 
+  /** @param {Pick<LiDData, 'rounds'>} data */
   function progress(data, day = today()) {
     const perQuestion = new Map();
     const days = new Set();
@@ -340,7 +371,8 @@ const LiDLearning = (() => {
       if (!record) {
         record = {
           question, wrong: 0, open: false, due: day, step: -1,
-          recovered: 0, lastMiss: null, lastAttempt: 0, current: false, revised: false, reviewedToday: false,
+          recovered: 0, lastMiss: null, lastMissAt: 0, lastCorrectAt: 0,
+          lastAttempt: 0, current: false, revised: false, reviewedToday: false,
         };
         perQuestion.set(question.id, record);
       }
@@ -353,20 +385,23 @@ const LiDLearning = (() => {
         continue;
       }
       record.lastAttempt = attempt.at;
+      if (attempt.correct && !attempt.retry) record.lastCorrectAt = attempt.at;
       record.current = true;
       record.revised = false;
       if (mode === 'errors' && attempt.day === day) record.reviewedToday = true;
       if (!attempt.correct) {
+        record.lastMissAt = attempt.at;
         record.open = true;
         record.recovered = 0;
         record.step = 0;
         record.due = addCalendarDays(attempt.day, 1);
       } else if (!attempt.retry && record.open) {
-        // The first correction can be immediate. Only a different study day can confirm it.
-        if (record.recovered && attempt.day < record.due) continue;
+        // New corrections require two study days. A merged answer may already have earned credit.
+        const earned = attempt.learned && attempt.at > record.lastMissAt;
+        if (!earned && record.recovered && attempt.day < record.due) continue;
         if (attempt.day === day) record.reviewedToday = true;
         record.recovered++;
-        record.open = record.recovered < 2;
+        record.open = !earned && record.recovered < 2;
         record.step = record.recovered - 1;
         record.due = addCalendarDays(attempt.day, intervals[record.step]);
       } else if (!attempt.retry && (record.step < 0 || attempt.day >= record.due)) {

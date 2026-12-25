@@ -224,6 +224,70 @@ async function testLearningHistory({ lid, store, sync }) {
   }
 }
 
+async function testOlderBackup({ lid, store, sync }) {
+  const first = lid.questions[0].id;
+  const answer = (id, at, correct) => answerCurrent(lid,
+    lid.startPractice(lid.blank(), 'all', id.repeat(32), at), at, correct);
+  const old = answer('1', start, false);
+  const learned = answer('2', start + 1, true);
+  const checkLearned = data => {
+    const stats = lid.progress(data);
+    assert(stats.learnedIds.has(first), 'an older independent miss cannot undo later learned credit');
+    assert.equal(stats.openErrors.length, 0);
+    assert.equal(stats.attempts, 2);
+    assert.equal(stats.perQuestion.get(first).wrong, 1, 'the original miss stays in history');
+    assert.equal(lid.startPractice(data, 'errors', '9'.repeat(32), start + 2), data);
+  };
+  for (const [a, b] of [[learned, old], [old, learned]]) {
+    await store.update(() => a);
+    assert(await store.importBackup(b));
+    checkLearned(store.read());
+    const exported = JSON.parse(JSON.stringify(store.backup()));
+    assert(await store.importBackup(b));
+    checkLearned(store.read());
+    checkLearned(lid.readData(exported));
+    checkLearned(sync.mergeProgress(sync.baselineOf(lid.blank()), a, b));
+  }
+
+  // The same backup can contain an older mistake for one question and a newer one for another.
+  const local = answerCurrent(lid, learned, start + 2);
+  const mixed = answerCurrent(lid, old, start + 3, false);
+  await store.update(() => local);
+  assert(await store.importBackup(mixed));
+  const stats = lid.progress(store.read());
+  assert.deepEqual([...stats.learnedIds], [first]);
+  assert.equal(stats.openErrors[0].question.id, lid.questions[1].id);
+  assert.equal(stats.perQuestion.get(first).due, lid.progress(local).perQuestion.get(first).due);
+  assert.equal(stats.attempts, 4);
+
+  // Finishing a practice round on another device must not overwrite a later correction.
+  let finished = lid.startPractice(lid.blank(), 'state', practiceId, start);
+  const corrected = answerCurrent(lid, finished, start + 20);
+  for (let i = 0; i < 10; i++) finished = answerCurrent(lid, finished, start + i, false);
+  await store.update(() => corrected);
+  assert(await store.importBackup(finished));
+  assert.equal(lid.progress(store.read()).learnedIds.size, 1);
+  assert.equal(lid.progress(store.read()).completed, 1);
+
+  // A separate miss between the two successful recovery days must not undo the second day.
+  const review = (data, id, at) => answerCurrent(lid,
+    lid.startPractice(data, 'errors', id.repeat(32), at), at);
+  const partial = review(old, '3', start + 1);
+  await store.update(() => partial);
+  assert(await store.importBackup(old));
+  assert.equal(lid.progress(store.read()).openErrors[0].recovered, 1, 'one correction still needs a second day');
+  const recovered = review(partial, '4', start + 86400000);
+  assert(lid.progress(recovered).learnedIds.has(first));
+  await store.update(() => recovered);
+  assert(await store.importBackup(answer('5', start + 2, false)));
+  assert(lid.progress(store.read()).learnedIds.has(first));
+  assert(await store.importBackup(answer('6', start + 86400001, false)));
+  const reopened = lid.progress(store.read());
+  assert.equal(reopened.learnedIds.size, 0, 'a newer miss still resets credit');
+  assert.equal(reopened.openErrors[0].recovered, 0);
+  assert.equal(lid.progress(review(store.read(), '7', start + 86400002)).openErrors[0].recovered, 1);
+}
+
 function testMistakeOrder({ lid }) {
   const tomorrow = start + 86400000;
   let data = lid.startPractice(lid.blank(), 'all', practiceId, start);
@@ -292,6 +356,7 @@ async function testLiDProgress() {
   await testBackup(app);
   await testDailyProgress(loadApp());
   await testLearningHistory(loadApp());
+  await testOlderBackup(loadApp());
   testMistakeOrder(loadApp());
   await testFirstPass(loadApp());
   console.log('LiD catalog upgrade, grade, first pass, sync and backup tests passed');
