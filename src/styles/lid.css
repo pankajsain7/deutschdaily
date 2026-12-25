@@ -189,6 +189,17 @@ body {
   color: var(--text-2);
 }
 
+.lid-voice-toggle {
+  font-size: 20px;
+  color: var(--text-2);
+}
+
+.lid-voice-toggle[aria-pressed="false"] .lid-waves,
+.lid-voice-toggle[aria-pressed="true"] .lid-muted {
+  display: none;
+}
+
+.lid-voice-toggle[aria-pressed="true"],
 .lid-en-toggle[aria-pressed="true"] {
   background: var(--surface-2);
   color: var(--text);
@@ -745,6 +756,12 @@ label.lid-option {
 .lid-bookmark-row .lid-option > .ico {
   order: -1;
   margin-top: 2px;
+}
+
+@media (max-width: 380px) {
+  .lid-bar {
+    gap: 4px;
+  }
 }
 
 @media (max-width: 560px) {

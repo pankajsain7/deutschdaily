@@ -110,6 +110,7 @@ Die Synchronisierung von „Leben in Deutschland“ benötigt eine Upstash-kompa
 - **Probetest** zieht 30 allgemeine Aufgaben und drei Landesfragen. Für jede Aufgabe gibt es vier Optionen und eine richtige Antwort. Die Uhr läuft ab dem Start und der Test endet mit der Abgabe oder nach 60 Minuten. Für den Orientierungskurs zählen mindestens 15 richtige Antworten, für den Nachweis zur Einbürgerung mindestens 17. Frühere Ergebnisse stehen auf der Probetest-Seite.
 - Das Lesezeichen an einer Frage legt sie unter **Gespeichert** ab. Identische Fragetexte tragen dort die jeweilige Katalognummer. Lösungen und Übersetzungen der aktuellen Testfragen sind erst nach Testende verfügbar. Triffst du beim Üben auf eine dieser Fragen, bleibt deine Position erhalten.
 - **EN** zeigt beim Üben und unter **Gespeichert** die englische Übersetzung an. Identische Namen und Zahlen werden nur einmal angezeigt.
+- Mit dem **Lautsprecher** lässt du dir beim Üben und im Probetest die aktuelle und jede weitere Frage auf Deutsch vorlesen. Beim Üben hörst du nach jeder Antwort die richtige Lösung. Erneutes Tippen auf den Lautsprecher stoppt die Wiedergabe und schaltet das Vorlesen aus. Die Einstellung bleibt auf diesem Gerät gespeichert. Zum Vorlesen werden die jeweiligen deutschen Texte an Google Text-to-Speech gesendet. Dafür brauchst du eine Internetverbindung.
 
 ### Quellen und Katalogpflege
 

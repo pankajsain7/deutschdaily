@@ -1,7 +1,7 @@
 const LiDView = (() => {
   const { batchSize, examRules, examSize } = LiDLearning;
   const testDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
-  const estimateDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
+  const estimateDate = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', timeZone: 'UTC' });
   const chevron = '<path d="m9 6 6 6-6 6"/>';
   const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => escapes[char]);
@@ -23,6 +23,11 @@ const LiDView = (() => {
   const englishKey = 'dd-lid-english';
   let showEnglish = false;
   try { showEnglish = localStorage.getItem(englishKey) === '1'; } catch {}
+  const voiceKey = 'dd-lid-voice';
+  let voiceEnabled = false;
+  /** @type {string | null} */
+  let spokenId = null;
+  try { voiceEnabled = localStorage.getItem(voiceKey) === '1'; } catch {}
 
   const questionNumbers = new Map(LiDLearning.questions.map(({ id }, index) => [id, index + 1]));
   const promptCounts = new Map();
@@ -42,6 +47,50 @@ const LiDView = (() => {
 
   const englishButton = () => `<button type="button" class="lid-icon lid-en-toggle" data-lid-action="toggle-english" data-value=""
     aria-pressed="${showEnglish}" aria-label="Englische Übersetzung" title="Englische Übersetzung">EN</button>`;
+
+  const voiceTitle = () => voiceEnabled ? 'Vorlesen ausschalten' : 'Fragen auf Deutsch vorlesen';
+  const voiceButton = questionId => `<button type="button" class="lid-icon lid-voice-toggle" data-lid-action="toggle-voice" data-value="${questionId}"
+    aria-pressed="${voiceEnabled}" aria-label="Fragen auf Deutsch vorlesen" title="${voiceTitle()}">
+    ${svg('<path d="M11 4 5.5 9H2v6h3.5l5.5 5z"/><path class="lid-muted" d="m16 9 6 6m0-6-6 6"/><path class="lid-waves" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>')}
+  </button>`;
+
+  /** @param {boolean} enabled */
+  function setVoice(enabled) {
+    voiceEnabled = enabled;
+    try { localStorage.setItem(voiceKey, enabled ? '1' : '0'); } catch {}
+    const toggle = root.querySelector('.lid-voice-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', String(enabled));
+      toggle.title = voiceTitle();
+    }
+    const warning = root.querySelector('#lid-voice-warning');
+    if (warning) warning.hidden = true;
+    syncVoice();
+  }
+
+  /** @param {string} text */
+  function readAloud(text) {
+    if (!voiceEnabled || document.hidden) return;
+    LiDVoice.play(text, message => {
+      setVoice(false);
+      const warning = root.querySelector('#lid-voice-warning');
+      if (warning) {
+        warning.textContent = message;
+        warning.hidden = false;
+      }
+    });
+  }
+
+  function syncVoice() {
+    const toggle = voiceEnabled && !document.hidden && root.querySelector('.lid-voice-toggle');
+    const id = toggle ? toggle.dataset.value : null;
+    // Grading, sync and other redraws can keep the same question on screen.
+    if (id === spokenId) return;
+    spokenId = id;
+    const question = LiDLearning.byId.get(id);
+    if (!question) return LiDVoice.stop();
+    readAloud(question.prompt);
+  }
 
   function newRoundId() {
     return crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -240,6 +289,7 @@ const LiDView = (() => {
         ${backButton()}
         ${bar(index + (answer ? 1 : 0), items.length)}
         <span class="lid-step">${index + 1}/${items.length}</span>
+        ${voiceButton(question.id)}
         ${english(question) ? englishButton() : ''}
         ${bookmarkButton(question.id, data.savedQuestionIds.includes(question.id))}
       </div>
@@ -286,6 +336,7 @@ const LiDView = (() => {
           <span class="lid-time${remaining <= 300 ? ' lid-time-urgent' : ''}" role="timer" aria-live="off" aria-label="Verbleibende Zeit">
             <span aria-hidden="true">${clockIcon}</span><span id="lid-timer">${formatClock(remaining)}</span>
           </span>
+          ${voiceButton(question.id)}
           ${bookmarkButton(question.id, savedQuestionIds.includes(question.id))}
         </header>
         ${questionContent(question, exam.selections[exam.index])}
@@ -371,9 +422,11 @@ const LiDView = (() => {
     root.innerHTML = `<div class="lid${showEnglish ? ' lid-show-en' : ''}">
       ${warning ? `<p class="lid-warning" role="status">${escapeHtml(warning)}</p>` : ''}
       <p id="lid-action-error" class="lid-warning" role="alert" hidden></p>
+      <p id="lid-voice-warning" class="lid-warning" role="status" hidden></p>
       ${content}
     </div>`;
     syncTimer(data.exam);
+    syncVoice();
     if (focus) root.querySelector(focus)?.focus();
   }
 
@@ -465,6 +518,7 @@ const LiDView = (() => {
     try {
       if (lidAction === 'home') display('home');
       else if (lidAction === 'saved') display('saved');
+      else if (lidAction === 'toggle-voice') setVoice(!voiceEnabled);
       else if (lidAction === 'toggle-english') {
         showEnglish = !showEnglish;
         try { localStorage.setItem(englishKey, showEnglish ? '1' : '0'); } catch {}
@@ -541,15 +595,23 @@ const LiDView = (() => {
     pending = true;
     try {
       const index = Number(form.dataset.index);
+      const selected = Number(choice.value);
+      let accepted = false;
       const data = await LiDStore.update(current => {
         const item = current.practice?.items[index];
         // A sync or another tab can replace a pending question at the same index.
         if (!item || item.questionId !== form.dataset.questionId || inExam(current, item.questionId)) return current;
-        return LiDLearning.checkPractice(current, form.dataset.lidRound, index, Number(choice.value));
+        const updated = LiDLearning.checkPractice(current, form.dataset.lidRound, index, selected);
+        accepted = updated !== current;
+        return updated;
       });
       if (screen !== 'practice') return;
       if (!data.practice) return display('home');
       paint();
+      const question = LiDLearning.byId.get(form.dataset.questionId);
+      if (accepted && question?.id === spokenId) {
+        readAloud(question.options[question.answer]);
+      }
       const next = root.querySelector('[data-lid-action="next-practice"]');
       next?.focus({ preventScroll: true });
       // Show both when they fit. On shorter screens the correction takes priority.
@@ -604,7 +666,8 @@ const LiDView = (() => {
   });
   window.addEventListener('dd-lid-synced', refreshProgress);
   document.addEventListener('visibilitychange', () => {
-    if (!active || document.hidden) return;
+    if (!active) return;
+    if (document.hidden) return LiDVoice.stop();
     tick();
     if (screen === 'home') paint();
   });

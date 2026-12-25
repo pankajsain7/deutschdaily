@@ -195,9 +195,10 @@ vm.runInContext([
   read('src/lid-catalog.js'),
   read('src/lid-english.js'),
   read('src/lid-learning.js'),
+  read('src/lid-voice.js'),
   read('src/lid-view.js'),
   read('src/lid-sync.js'),
-  'globalThis.__lid = { LiDLearning, LiDStore, LiDView, lidSync };',
+  'globalThis.__lid = { LiDLearning, LiDStore, LiDVoice, LiDView, lidSync };',
 ].join('\n'), lidContext, { filename: 'lid-tests.vm.js' });
 Object.assign(t, lidContext.__lid);
 const lidBackup = () => JSON.stringify({ exportedAt: new Date().toISOString(), lid: t.LiDStore.backup() });
@@ -1043,6 +1044,93 @@ function mountLiDForTest() {
   return { root, click, submit, events };
 }
 
+async function testLiDVoice() {
+  const { LiDLearning: lid, LiDStore, LiDVoice, LiDView } = t;
+  for (const { prompt } of lid.questions) {
+    const parts = LiDVoice.splitPrompt(prompt);
+    assert(parts.every(part => part.length && part.length <= 200));
+    assert.equal(parts.join(' '), prompt);
+  }
+
+  const played = [];
+  let rejectPlay;
+  const audio = {
+    play() {
+      played.push(new URL(this.src, 'https://example.test'));
+      return new Promise((resolve, reject) => { rejectPlay = reject; });
+    },
+    pause() { this.paused = true; },
+    removeAttribute() { this.src = ''; },
+    load() {},
+  };
+  lidContext.Audio = function Audio() { return audio; };
+  const { root, click, submit, events } = mountLiDForTest();
+  const warning = makeElement();
+  const toggle = makeElement();
+  root.querySelector = selector => {
+    if (selector === '#lid-voice-warning') return warning;
+    if (selector !== '.lid-voice-toggle') return null;
+    const match = root.innerHTML.match(/data-lid-action="toggle-voice" data-value="([^"]+)"/);
+    if (!match) return null;
+    toggle.dataset.value = match[1];
+    return toggle;
+  };
+  await click('start-practice', 'all');
+  const { id, items } = LiDStore.read().practice;
+  const first = lid.byId.get(items[0].questionId);
+  assert.equal(played.length, 0, 'voice is opt-in');
+  await click('toggle-voice', first.id);
+  assert.equal(store['dd-lid-voice'], '1');
+  assert.equal(played[0].pathname, '/api/tts');
+  assert.equal(played[0].searchParams.get('text'), first.prompt);
+  const rejectFirst = rejectPlay;
+  await submit(id, first.answer);
+  assert.equal(played[1].searchParams.get('text'), first.options[first.answer], 'read the selected correct German answer');
+  await submit(id, first.answer);
+  LiDView.refresh();
+  assert.equal(played.length, 2, 'duplicate submissions and sync do not repeat audio');
+  await click('next-practice', '', { dataset: { lidRound: id, index: '0' } });
+  const second = lid.byId.get(items[1].questionId);
+  assert.equal(played[2].searchParams.get('text'), second.prompt);
+  await submit(id, (second.answer + 1) % 4);
+  assert.equal(played[3].searchParams.get('text'), second.options[second.answer],
+    'a wrong choice reads the correct German answer');
+  rejectFirst(new Error('interrupted'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store['dd-lid-voice'], '1', 'a cancelled request cannot turn off the next question');
+  await click('home');
+  assert.equal(audio.src, '');
+  await click('exam-intro');
+  await click('start-exam');
+  const exam = LiDStore.read().exam;
+  const examQuestion = lid.byId.get(exam.questionIds[0]);
+  assert.equal(played[4].searchParams.get('text'), LiDVoice.splitPrompt(examQuestion.prompt)[0]);
+  const owner = { dataset: { lidRound: exam.id, index: '0' } };
+  await events.get('change')({
+    target: { name: 'lid-choice', checked: true, value: String(examQuestion.answer), closest: () => owner },
+  });
+  assert.equal(played.length, 5, 'audio never reveals correct answers during an exam');
+  await click('toggle-voice', exam.questionIds[0]);
+  assert.equal(audio.src, '');
+  assert.equal(store['dd-lid-voice'], '0');
+  await click('move-exam', '1', owner);
+  assert.equal(played.length, 5, 'disabled voice stays silent');
+  await click('toggle-voice', exam.questionIds[1]);
+  rejectPlay({ name: 'NotAllowedError' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store['dd-lid-voice'], '0');
+  assert.match(warning.textContent, /blockiert/);
+
+  const long = lid.questions.find(question => question.prompt.length > 200);
+  LiDVoice.play(long.prompt, assert.fail);
+  const ended = audio.onended;
+  void ended();
+  assert.equal(played.slice(-2).map(url => url.searchParams.get('text')).join(' '), long.prompt);
+  LiDVoice.stop();
+  lidContext.Audio = sandbox.Audio;
+  console.log('LiD Google TTS tests passed');
+}
+
 async function testLiDTextBackup() {
   const { LiDLearning: lid, LiDStore } = t;
   const html = read('index.html');
@@ -1261,10 +1349,11 @@ async function testLiDCompletionEstimate() {
   const expectedDay = addDaysISO(217);
   assert.equal(lid.completionEstimate(data).date, expectedDay, 'today’s answers contribute to the average across all five study days');
   await render(data);
-  const expectedLabel = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' })
-    .format(new Date(`${expectedDay}T12:00:00`));
+  const expectedDate = new Date(expectedDay);
+  const expectedMonth = expectedDate.toLocaleString('de-DE', { month: 'long', timeZone: 'UTC' });
+  const expectedLabel = `${expectedDate.getUTCDate()}. ${expectedMonth}`;
   assert(root.innerHTML.includes(`<time datetime="${expectedDay}">${expectedLabel}</time>`),
-    'the home screen shows the forecast date in the local date format');
+    'the home screen shows the German day and month without the year');
 
   while (data.practice) data = answer(data, 0);
   assert.equal(lid.completionEstimate(data), null, 'no estimate is needed after answering all questions');
@@ -1569,7 +1658,7 @@ async function testLiDSync() {
 
 testLiD().then(testLiDTextBackup).then(testLiDImportedDailyRound).then(testLiDLegacyReveal)
   .then(testLiDCompletionEstimate).then(testLiDErrorTraining).then(testLiDTopics)
-  .then(testLiDExamProfile).then(testLiDBookmarks)
+  .then(testLiDExamProfile).then(testLiDBookmarks).then(testLiDVoice)
   .then(testLiDPracticeFeedback).then(testLiDExamOverlap).then(testLiDSync).then(testLiDProgress)
   .catch(error => {
     console.error(error);

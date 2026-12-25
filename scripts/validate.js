@@ -10,7 +10,7 @@ const html = read('DEDaily.html');
 const lidHtml = read('index.html');
 const expectedScripts = {
   'DEDaily.html': [html, ['src/content.js', 'src/learning.js', 'src/frequency-dictionary-data.js', 'src/storage.js', 'src/app.js']],
-  'index.html': [lidHtml, ['src/lid-catalog.js', 'src/lid-english.js', 'src/lid-learning.js', 'src/lid-view.js', 'src/lid-sync.js', 'src/pwa.js']],
+  'index.html': [lidHtml, ['src/lid-catalog.js', 'src/lid-english.js', 'src/lid-learning.js', 'src/lid-voice.js', 'src/lid-view.js', 'src/lid-sync.js', 'src/pwa.js']],
 };
 
 const errors = [];
