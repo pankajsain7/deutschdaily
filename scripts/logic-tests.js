@@ -1324,30 +1324,30 @@ async function testLiDCompletionEstimate() {
   let data = lid.startPractice(lid.blank(), 'all', randomUUID(), timestamp(-6));
   assert.deepEqual(lid.completionEstimate(answer(data, 1)), initialEstimate, 'future answers do not set the pace');
   data = answer(answer(data, -6), -6);
-  assert.equal(lid.completionEstimate(data).date, addDaysISO(154), 'one prior study day sets the pace');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(1078), 'six skipped days count from the first study day through today');
 
   const secondDay = answer(data, 0);
-  assert.equal(lid.completionEstimate(secondDay).date, addDaysISO(205), 'today counts as the second study day');
+  assert.equal(lid.completionEstimate(secondDay).date, addDaysISO(717), 'today’s answer improves the pace across all seven calendar days');
   await render(lid.blank());
   assert(await LiDStore.importBackup(secondDay));
   LiDView.refresh();
-  assert(root.innerHTML.includes(`<time datetime="${addDaysISO(205)}">`), 'importing today’s answers shows the estimate immediately');
+  assert(root.innerHTML.includes(`<time datetime="${addDaysISO(717)}">`), 'importing today’s answers shows the estimate immediately');
 
   data = answer(data, -4);
-  assert.equal(lid.completionEstimate(data).date, addDaysISO(205), 'the estimate includes both prior study days');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(717), 'moving an answer to a skipped day keeps the same pace');
   await render(data);
   assert.match(root.innerHTML, /voraussichtlich bis zum/, 'the home screen shows the estimate after two prior study days');
 
   const reviewId = randomUUID();
   const review = lid.startPractice(data, 'politics', reviewId, timestamp(-2));
   data = lid.stopPractice(answer(review, -2), reviewId);
-  assert.equal(lid.completionEstimate(data).date, addDaysISO(307), 'a review-only day counts with zero new questions');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(717), 'reviewing the same question adds no new progress');
 
   data = answer(answer(answer(data, -1), -1), -1);
-  assert.equal(lid.completionEstimate(data).date, addDaysISO(203), 'the estimate averages all four prior study days and rounds up');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(355), 'the estimate rounds up to the next whole day');
   data = answer(data, 0);
-  const expectedDay = addDaysISO(217);
-  assert.equal(lid.completionEstimate(data).date, expectedDay, 'today’s answers contribute to the average across all five study days');
+  const expectedDay = addDaysISO(303);
+  assert.equal(lid.completionEstimate(data).date, expectedDay, 'seven distinct answers across seven days give a pace of one per day');
   await render(data);
   const expectedDate = new Date(expectedDay);
   const expectedMonth = expectedDate.toLocaleString('de-DE', { month: 'long', timeZone: 'UTC' });
@@ -1359,6 +1359,14 @@ async function testLiDCompletionEstimate() {
   assert.equal(lid.completionEstimate(data), null, 'no estimate is needed after answering all questions');
   await render(data);
   assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/);
+
+  let unevenPace = lid.startPractice(lid.blank(), 'all', randomUUID(), timestamp(-2));
+  for (let count = 0; count < 53; count++) {
+    unevenPace = answer(unevenPace, count < 50 ? -2 : -1);
+  }
+  assert.equal(lid.completionEstimate(unevenPace, addDaysISO(-1)).date, addDaysISO(9));
+  assert.equal(lid.completionEstimate(unevenPace).date, addDaysISO(15),
+    '50, 3 and 0 new answers across three days leave a forecast of 15 more days');
 }
 
 async function testLiDErrorTraining() {
@@ -1588,14 +1596,15 @@ async function testLiDExamOverlap() {
   const old = randomUUID();
   const live = randomUUID();
   const practice = randomUUID();
-  // The same first 30 general and first 3 state questions in both tests.
+  // An older saved exam can overlap a completed test.
   const ordered = () => 0.999;
   const now = Date.now();
   let data = lid.startExam(lid.blank(), old, now, ordered);
   data = lid.finishExam(lid.selectExam(data, old, 0, 0, now), old, now);
   data = lid.startPractice(data, 'all', practice, now);
   data = lid.toggleSavedQuestion(lid.toggleSavedQuestion(data, 'de-001'), 'de-211');
-  data = lid.startExam(data, live, now, ordered);
+  const savedExam = lid.startExam(lid.blank(), live, now, ordered);
+  data = lid.readData({ ...data, exam: savedExam.exam, rounds: [...data.rounds, ...savedExam.rounds] }, now);
   await LiDStore.update(() => data);
   await click('saved');
   assert.match(root.innerHTML, /Lösung nach dem Probetest/, 'pre-existing bookmarks are also protected');

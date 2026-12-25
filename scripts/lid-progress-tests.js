@@ -349,9 +349,48 @@ async function testFirstPass({ lid, store }) {
   assert.deepEqual(sequence, catalog);
 }
 
+function testExamCoverage({ lid }) {
+  let state = lid.blank();
+  const generalDraws = [];
+  const stateDraws = [];
+  for (let index = 0; index < 20; index++) {
+    const now = start + index * 1000;
+    const id = String(index + 1).padStart(32, '0');
+    state = lid.startExam(state, id, now, () => 0.43);
+    const ids = Array.from(state.exam.questionIds);
+    assert.equal(new Set(ids).size, 33);
+    assert(ids.slice(0, 30).every(question => question.startsWith('de-')));
+    assert(ids.slice(30).every(question => question.startsWith('bw-')));
+    generalDraws.push(ids.slice(0, 30));
+    stateDraws.push(ids.slice(30));
+    if (index > 0) {
+      const previous = [...generalDraws[index - 1], ...stateDraws[index - 1]];
+      assert(ids.every(question => !previous.includes(question)), 'consecutive mocks use different questions');
+    }
+
+    if (index === 0) state = lid.selectExam(state, id, 0, 0, now);
+    state = lid.finishExam(state, id, now + 1);
+    const backup = structuredClone(state);
+    if (index === 0) delete backup.rounds[0].completion.questionIds;
+    backup.rounds.reverse();
+    state = lid.readData(backup, now + 1);
+  }
+
+  assert.equal(new Set(generalDraws.slice(0, 10).flat()).size, 300, 'the first ten mocks cover all general questions');
+  assert.equal(new Set(generalDraws.slice(10).flat()).size, 300, 'the next ten mocks cover the general pool again');
+  const firstNine = new Set(stateDraws.slice(0, 3).flat());
+  assert.equal(firstNine.size, 9);
+  assert.equal(stateDraws[3].filter(question => !firstNine.has(question)).length, 1,
+    'the fourth mock uses the last unseen state question');
+  const carried = stateDraws[3].filter(question => firstNine.has(question));
+  assert.equal(new Set([...carried, ...stateDraws.slice(4, 6).flat()]).size, 8,
+    'the two repeats in the fourth mock count toward the next pass');
+}
+
 async function testLiDProgress() {
   const app = loadApp();
   testCatalogUpgrade(app);
+  testExamCoverage(app);
   await testConcurrentPractice(app);
   await testBackup(app);
   await testDailyProgress(loadApp());
@@ -359,7 +398,7 @@ async function testLiDProgress() {
   await testOlderBackup(loadApp());
   testMistakeOrder(loadApp());
   await testFirstPass(loadApp());
-  console.log('LiD catalog upgrade, grade, first pass, sync and backup tests passed');
+  console.log('LiD catalog upgrade, exam coverage, grade, first pass, sync and backup tests passed');
 }
 
 module.exports = testLiDProgress;

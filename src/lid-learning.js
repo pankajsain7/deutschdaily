@@ -326,8 +326,7 @@ const LiDLearning = (() => {
 
   /** @param {LiDData} data @param {string} day @returns {{ date: string, usesDefaultPace: boolean } | null} */
   function completionEstimate(data, day = today()) {
-    /** @type {Set<string>} */
-    const studyDays = new Set();
+    let firstDay = day;
     /** @type {Set<string>} */
     const answeredIds = new Set();
 
@@ -335,7 +334,7 @@ const LiDLearning = (() => {
       for (const attempt of attempts) {
         const { day: answeredOn, questionId } = attempt;
         if (answeredOn > day || !byId.has(questionId)) continue;
-        studyDays.add(answeredOn);
+        if (answeredOn < firstDay) firstDay = answeredOn;
         answeredIds.add(questionId);
       }
     }
@@ -344,9 +343,11 @@ const LiDLearning = (() => {
     if (remaining === 0) return null;
 
     const usesDefaultPace = answeredIds.size === 0;
+    // Date-only ISO values are parsed in UTC, so clock changes don't affect the day count.
+    const calendarDays = (Date.parse(day) - Date.parse(firstDay)) / 86_400_000 + 1;
     const daysRemaining = usesDefaultPace
       ? Math.ceil(remaining / batchSize)
-      : Math.ceil(remaining * studyDays.size / answeredIds.size);
+      : Math.ceil(remaining * calendarDays / answeredIds.size);
     return { date: addCalendarDays(day, daysRemaining), usesDefaultPace };
   }
 
@@ -612,11 +613,35 @@ const LiDLearning = (() => {
     };
   }
 
+  /** @param {string[]} pool @param {number} count @param {string[][]} previousExams @param {() => number} random */
+  function drawExamQuestions(pool, count, previousExams, random) {
+    const poolIds = new Set(pool);
+    /** @type {Set<string>} */
+    let used = new Set();
+    for (const examIds of previousExams) {
+      const selected = examIds.filter(id => poolIds.has(id));
+      const repeated = selected.filter(id => used.has(id));
+      for (const id of selected) used.add(id);
+      // When one test finishes a pass, its repeat questions start the next pass.
+      if (used.size === pool.length) used = new Set(repeated);
+    }
+
+    const lastExam = new Set(previousExams.at(-1));
+    const priority = id => Number(used.has(id)) * 2 + Number(lastExam.has(id));
+    const selected = shuffled(pool, random).sort((a, b) => priority(a) - priority(b)).slice(0, count);
+    return shuffled(selected, random);
+  }
+
   function startExam(data, id, now = Date.now(), random = Math.random) {
     if (!ready || data.exam) return data;
+    const previousExams = data.rounds
+      .filter(round => round.mode === 'exam' && round.completion)
+      .sort((a, b) => a.completion.at - b.completion.at || a.id.localeCompare(b.id))
+      .map(({ attempts, completion }) => completion.questionIds
+        ?? [...attempts.map(item => item.questionId), ...completion.unanswered]);
     const questionIds = [
-      ...shuffled(generalIds, random).slice(0, examRules.general),
-      ...shuffled(stateIds, random).slice(0, examRules.state),
+      ...drawExamQuestions(generalIds, examRules.general, previousExams, random),
+      ...drawExamQuestions(stateIds, examRules.state, previousExams, random),
     ];
     return {
       ...data,
