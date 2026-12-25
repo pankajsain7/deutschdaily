@@ -100,7 +100,8 @@ const LiDView = (() => {
   function renderHome(data) {
     const stats = LiDLearning.progress(data);
     const total = LiDLearning.questions.length;
-    const known = [...stats.perQuestion.values()].filter(item => item.current && !item.open).length;
+    const learned = stats.learnedIds.size;
+    const unseen = total - stats.perQuestion.size;
     const completionDay = LiDLearning.completionEstimate(data);
     const errors = stats.openErrors.length;
     const saved = data.savedQuestionIds.length;
@@ -109,7 +110,7 @@ const LiDView = (() => {
     const batch = LiDLearning.dailyIds(stats).slice(0, LiDLearning.batchSize);
     const reviews = batch.filter(id => stats.perQuestion.has(id)).length;
     const fresh = batch.length - reviews;
-    const dailyNote = daily ? `Fortsetzen · ${daily.attempts.length} beantwortet`
+    const dailyNote = daily && !LiDLearning.isPastDaily(daily) ? `Fortsetzen · ${daily.attempts.length} beantwortet`
       : [reviews && plural(reviews, 'Wiederholung', 'Wiederholungen'), fresh && plural(fresh, 'neue Frage', 'neue Fragen')].filter(Boolean).join(' · ');
 
     return `
@@ -119,8 +120,9 @@ const LiDView = (() => {
           ${svg('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>')}
         </button>
       </header>
-      <p class="lid-count"><strong>${known}</strong> / ${total} gelernt</p>
-      ${bar(known, total)}
+      <p class="lid-count"><strong>${learned}</strong> / ${total} gelernt</p>
+      ${bar(learned, total)}
+      <p class="lid-sub">${stats.perQuestion.size} bearbeitet · ${unseen} neu</p>
       ${completionDay ? `<p class="lid-sub">Alle ${total} Fragen voraussichtlich bis zum <time datetime="${completionDay}">${estimateDate.format(new Date(completionDay))}</time> bearbeitet.</p>` : ''}
       <button type="button" class="lid-start" data-lid-action="start-practice" data-value="daily"${dailyNote ? '' : ' disabled'}>
         <strong>Tägliche Runde</strong>
@@ -133,9 +135,9 @@ const LiDView = (() => {
       </ul>
       <h2>Themen</h2>
       <ul class="lid-list">
-        ${row({ label: 'Alle Fragen', action: 'start-practice', value: 'all', icon: 'all', meta: `${stats.perQuestion.size}/${total}` })}
-        ${LiDLearning.topicProgress(data).map(({ mode, label, total: count, answered }) => row({
-          label, action: 'start-practice', value: mode, icon: mode, meta: `${answered}/${count}`, extra: bar(answered, count),
+        ${row({ label: 'Alle Fragen', action: 'start-practice', value: 'all', icon: 'all', meta: `${learned}/${total}` })}
+        ${LiDLearning.topicProgress(data, stats).map(({ mode, label, total: count, learned: topicLearned }) => row({
+          label, action: 'start-practice', value: mode, icon: mode, meta: `${topicLearned}/${count}`, extra: bar(topicLearned, count),
         })).join('')}
       </ul>`;
   }
@@ -210,6 +212,17 @@ const LiDView = (() => {
     </fieldset>`;
   }
 
+  function practiceFeedback(answer, data) {
+    if (!answer) return '<button type="submit" class="lid-reveal" name="lid-choice" value="reveal">Weiß ich nicht – Lösung zeigen</button>';
+    const label = answer.choice === null ? 'Lösung angezeigt' : answer.correct ? 'Richtig' : 'Falsch';
+    const record = LiDLearning.progress(data).perQuestion.get(answer.questionId);
+    const note = !record?.open ? '' : record.recovered
+      ? 'An einem weiteren Tag richtig beantworten, dann zählt die Frage als gelernt.'
+      : 'Unter „Fehler üben“ an zwei verschiedenen Tagen richtig beantworten.';
+    return `<p id="lid-feedback" class="${note ? 'lid-sub' : 'sr-only'}"><strong>${label}</strong>${note ? ' · ' + note : ''}</p>
+      <button type="button" class="lid-button lid-button-primary" data-lid-action="next-practice" data-value="" aria-describedby="lid-feedback">Weiter</button>`;
+  }
+
   function renderPractice(data) {
     const { id, index, items } = data.practice;
     if (inExam(data, items[index].questionId)) {
@@ -232,8 +245,7 @@ const LiDView = (() => {
       </div>
       <form class="lid-exercise-form" data-lid-round="${id}" data-index="${index}" data-question-id="${question.id}">
         ${questionContent(question, answer?.choice, answer ? 'checked' : 'practice')}
-        ${answer ? `<p id="lid-feedback" class="sr-only"><strong>${answer.correct ? 'Richtig' : 'Falsch'}</strong></p>
-          <button type="button" class="lid-button lid-button-primary" data-lid-action="next-practice" data-value="" aria-describedby="lid-feedback">Weiter</button>` : ''}
+        ${practiceFeedback(answer, data)}
       </form>`;
   }
 
@@ -329,7 +341,7 @@ const LiDView = (() => {
   function renderResult(round, data) {
     const report = round.mode === 'exam' ? LiDLearning.examResult(round) : null;
     const first = round.attempts.filter(item => !item.retry);
-    const missed = LiDLearning.missedQuestionIds(round).length;
+    const missed = LiDLearning.missedQuestionIds(round, data).length;
     const { elapsedMs } = round.completion;
     return `
       <h1 id="lid-heading" class="lid-score" tabindex="-1">${report ? report.correct : first.filter(item => item.correct).length}<span>/${report ? examSize : first.length}</span><span class="sr-only"> richtig</span></h1>
@@ -533,7 +545,8 @@ const LiDView = (() => {
         const item = current.practice?.items[index];
         // A sync or another tab can replace a pending question at the same index.
         if (!item || item.questionId !== form.dataset.questionId || inExam(current, item.questionId)) return current;
-        return LiDLearning.checkPractice(current, form.dataset.lidRound, index, Number(choice.value));
+        const selected = choice.value === 'reveal' ? null : Number(choice.value);
+        return LiDLearning.checkPractice(current, form.dataset.lidRound, index, selected);
       });
       if (screen !== 'practice') return;
       if (!data.practice) return display('home');

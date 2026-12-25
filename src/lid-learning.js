@@ -2,7 +2,7 @@
 /** @typedef {LiDGeneralTopic | 'state'} LiDTopic */
 /** @typedef {'all' | 'daily' | 'errors' | LiDTopic} LiDPracticeMode */
 /** @typedef {LiDPracticeMode | 'exam'} LiDMode */
-/** @typedef {{ questionId: string, revision: string, choice: number, correct: boolean, at: number, day: string, retry: boolean }} LiDAttempt */
+/** @typedef {{ questionId: string, revision: string, choice: number | null, correct: boolean, at: number, day: string, retry: boolean }} LiDAttempt */
 /** @typedef {{ at: number, reason: 'finished' | 'submitted' | 'expired', unanswered: string[], questionIds?: string[], elapsedMs?: number }} LiDCompletion */
 /** @typedef {{ id: string, mode: LiDMode, attempts: LiDAttempt[], completion: LiDCompletion | null }} LiDRound */
 /** @typedef {{ id: string, edition: string, index: number, items: { questionId: string, retry: boolean }[] }} LiDPractice */
@@ -113,8 +113,10 @@ const LiDLearning = (() => {
     const attempts = [];
     for (const item of raw.attempts) {
       if (!item || !validQuestionId(item.questionId) || typeof item.revision !== 'string' || !/^[a-f0-9]{16}$/.test(item.revision)
-        || !validChoice(item.choice) || typeof item.correct !== 'boolean' || !validTimestamp(item.at)
+        || typeof item.correct !== 'boolean' || !validTimestamp(item.at)
         || typeof item.retry !== 'boolean' || (isExam && item.retry)) return null;
+      // A revealed practice answer has no selected option. Blank exam answers stay in unanswered.
+      if (item.choice === null ? isExam || item.correct : !validChoice(item.choice)) return null;
       const day = normalizeDateKey(item.day);
       const key = attemptKey(item);
       if (!day || seen.has(key) || (item.retry && !seen.has(item.questionId))) return null;
@@ -153,7 +155,8 @@ const LiDLearning = (() => {
   /** @param {LiDRound} current @param {LiDRound} candidate @returns {LiDRound} */
   function mergeRound(current, candidate) {
     if (current.mode !== candidate.mode) return current;
-    if (current.mode !== 'daily' && !!current.completion !== !!candidate.completion) return current.completion ? current : candidate;
+    const dynamic = current.mode === 'daily' || current.mode === 'errors';
+    if (!dynamic && !!current.completion !== !!candidate.completion) return current.completion ? current : candidate;
     if (current.mode === 'exam') return current;
     const [longer, shorter] = current.attempts.length >= candidate.attempts.length
       ? [current, candidate] : [candidate, current];
@@ -164,14 +167,14 @@ const LiDLearning = (() => {
       const key = attemptKey(other);
       const answer = answers.get(key);
       if (!answer) {
-        if (current.mode === 'daily') answers.set(key, other);
+        if (dynamic) answers.set(key, other);
       } else if (answer.revision === other.revision &&
-        (other.at > answer.at || (other.at === answer.at && other.choice > answer.choice))) {
+        (other.at > answer.at || (other.at === answer.at && (other.choice ?? -1) > (answer.choice ?? -1)))) {
         answers.set(key, other);
       }
     }
     const attempts = [...answers.values()];
-    if (current.mode === 'daily' && shorter.attempts.some((item, i) => attemptKey(item) !== attemptKey(longer.attempts[i]))) {
+    if (dynamic && shorter.attempts.some((item, i) => attemptKey(item) !== attemptKey(longer.attempts[i]))) {
       // Neither cursor describes both branches. Keep their history in a stable order.
       attempts.sort((a, b) => Number(a.retry) - Number(b.retry) || a.at - b.at || a.questionId.localeCompare(b.questionId));
     }
@@ -263,7 +266,7 @@ const LiDLearning = (() => {
     const [practice = null, ...parkedPractices] = practices.values();
     const exam = readExam(raw.exam, rounds);
     const activeIds = new Set([practice?.id, ...parkedPractices.map(item => item.id), exam?.id]);
-    return refreshDaily({
+    return refreshQueues({
       version: 1,
       rounds: rounds.filter(round => round.attempts.length || round.completion || activeIds.has(round.id)),
       practice,
@@ -337,7 +340,7 @@ const LiDLearning = (() => {
       if (!record) {
         record = {
           question, wrong: 0, open: false, due: day, step: -1,
-          recovered: 0, lastMiss: null, lastAttempt: 0, current: false, revised: false,
+          recovered: 0, lastMiss: null, lastAttempt: 0, current: false, revised: false, reviewedToday: false,
         };
         perQuestion.set(question.id, record);
       }
@@ -352,26 +355,40 @@ const LiDLearning = (() => {
       record.lastAttempt = attempt.at;
       record.current = true;
       record.revised = false;
+      if (mode === 'errors' && attempt.day === day) record.reviewedToday = true;
       if (!attempt.correct) {
         record.open = true;
         record.recovered = 0;
         record.step = 0;
         record.due = addCalendarDays(attempt.day, 1);
+      } else if (!attempt.retry && record.open) {
+        // The first correction can be immediate. Only a different study day can confirm it.
+        if (record.recovered && attempt.day < record.due) continue;
+        if (attempt.day === day) record.reviewedToday = true;
+        record.recovered++;
+        record.open = record.recovered < 2;
+        record.step = record.recovered - 1;
+        record.due = addCalendarDays(attempt.day, intervals[record.step]);
       } else if (!attempt.retry && (record.step < 0 || attempt.day >= record.due)) {
-        if (record.open && ++record.recovered >= 2) record.open = false;
         record.step = Math.min(record.step + 1, intervals.length - 1);
         record.due = addCalendarDays(attempt.day, intervals[record.step]);
       }
     }
 
     const sortDue = (a, b) => a.due.localeCompare(b.due) || b.wrong - a.wrong || a.question.id.localeCompare(b.question.id);
-    const due = [...perQuestion.values()].filter(item => item.due <= day).sort(sortDue);
-    const errors = [...perQuestion.values()].filter(item => item.wrong).sort(
+    const records = [...perQuestion.values()];
+    const learnedIds = new Set(records.filter(item => item.current && !item.open).map(item => item.question.id));
+    const due = records.filter(item => !item.open && item.due <= day).sort(sortDue);
+    const errors = records.filter(item => item.wrong).sort(
       (a, b) => Number(b.open) - Number(a.open) || b.wrong - a.wrong || sortDue(a, b),
     );
-    const openErrors = errors.filter(item => item.open);
+    // Cover untouched mistakes before repeating today's reviews. Rotate repeat batches by age.
+    const openErrors = errors.filter(item => item.open).sort((a, b) =>
+      Number(a.reviewedToday) - Number(b.reviewedToday)
+      || (a.reviewedToday ? 0 : b.wrong - a.wrong)
+      || a.lastAttempt - b.lastAttempt || a.question.id.localeCompare(b.question.id));
     return {
-      perQuestion, due, errors, openErrors, todayCount, attempts: entries.length,
+      perQuestion, learnedIds, due, errors, openErrors, todayCount, attempts: entries.length,
       days: days.size, completed: data.rounds.filter(round => round.completion).length,
       stateSeen: stateIds.filter(id => perQuestion.has(id)).length,
       firstPass, firstPassCorrect,
@@ -379,14 +396,14 @@ const LiDLearning = (() => {
   }
 
   /** @param {LiDData} data */
-  function topicProgress(data) {
-    const { perQuestion } = progress(data);
+  function topicProgress(data, { perQuestion, learnedIds } = progress(data)) {
     return topics.map(topic => {
       const ids = idsByTopic.get(topic.mode);
       return {
         ...topic,
         total: ids.length,
         answered: ids.filter(id => perQuestion.has(id)).length,
+        learned: ids.filter(id => learnedIds.has(id)).length,
         errors: ids.filter(id => perQuestion.get(id)?.open).length,
       };
     });
@@ -408,19 +425,30 @@ const LiDLearning = (() => {
     return stats.due.map(item => item.question.id);
   }
 
-  /** Reconcile the pending queue after other modes, imports or sync have added answers.
-   * @param {LiDData} data @param {number} now @returns {LiDData} */
-  function refreshDaily(data, now) {
-    const round = findPractice(data, 'daily');
-    if (!round) return data;
+  /** Reconcile pending questions after other modes, imports or sync have added answers.
+   * @param {LiDData} data @param {number} now @param {LiDMode} [changedMode] @returns {LiDData} */
+  function refreshQueues(data, now, changedMode) {
+    const daily = changedMode !== 'daily' && findPractice(data, 'daily');
+    const errors = changedMode !== 'errors' && findPractice(data, 'errors');
+    if (!daily && !errors) return data;
+    const stats = progress(data, dateKey(now));
+    if (daily) data = refreshQueue(data, daily, dailyIds(stats));
+    if (errors) data = refreshQueue(data, errors, stats.openErrors.map(item => item.question.id));
+    return data;
+  }
+
+  /** @param {LiDData} data @param {LiDRound} round @param {string[]} ids @returns {LiDData} */
+  function refreshQueue(data, round, ids) {
     const active = data.practice?.id === round.id;
     const practice = active ? data.practice : data.parkedPractices.find(item => item.id === round.id);
     const count = round.attempts.length;
     const answered = practice.items.slice(0, count);
-    const eligible = new Set(dailyIds(progress(data, dateKey(now))));
+    const eligible = new Set(ids);
     for (const item of answered) eligible.delete(item.questionId);
     const pending = practice.items.slice(count).filter(item => eligible.has(item.questionId));
-    const capacity = Math.max(0, batchSize - answered.filter(item => !item.retry).length);
+    // Keep result-specific mistake rounds limited to the questions from that result.
+    const capacity = round.mode === 'errors' ? pending.length
+      : Math.max(0, batchSize - answered.filter(item => !item.retry).length);
     if (pending.length + count === practice.items.length && pending.length <= capacity) return data;
     for (const item of pending) eligible.delete(item.questionId);
     const replacements = [...eligible].slice(0, Math.max(0, capacity - pending.length))
@@ -442,8 +470,7 @@ const LiDLearning = (() => {
     if (topicIds) return topicIds;
     const stats = progress(data, day);
     if (mode === 'errors') {
-      return [...stats.openErrors].sort((a, b) => a.lastAttempt - b.lastAttempt)
-        .slice(0, batchSize).map(item => item.question.id);
+      return stats.openErrors.slice(0, batchSize).map(item => item.question.id);
     }
     return mode === 'daily' ? dailyIds(stats).slice(0, batchSize) : [];
   }
@@ -473,34 +500,46 @@ const LiDLearning = (() => {
       && (round.id === data.practice?.id || data.parkedPractices.some(item => item.id === round.id)));
   }
 
+  /** @param {LiDRound | undefined} round */
+  function isPastDaily(round, day = today()) {
+    return round?.mode === 'daily' && round.attempts.length > 0 && round.attempts.every(item => item.day < day);
+  }
+
   /** @param {LiDData} data @param {LiDPracticeMode} mode @param {string} id */
   function startPractice(data, mode, id, now = Date.now()) {
     if (!ready) return data;
     const round = findPractice(data, mode);
-    if (!round) return beginPractice(data, mode, id, exerciseIds(mode, data, dateKey(now)));
+    const day = dateKey(now);
+    if (!round || isPastDaily(round, day)) {
+      // Keep prior answers, but don't reopen yesterday's feedback or shorten today's batch.
+      const current = round ? stopPractice(data, round.id) : data;
+      return beginPractice(current, mode, id, exerciseIds(mode, current, day));
+    }
     const resumed = resumePractice(data, round.id);
-    return mode === 'daily' ? refreshDaily(resumed, now) : resumed;
+    return mode === 'daily' ? refreshQueues(resumed, now) : resumed;
   }
 
-  /** @param {LiDRound} round @returns {string[]} */
-  function missedQuestionIds(round) {
+  /** @param {LiDRound} round @param {LiDData} [data] @returns {string[]} */
+  function missedQuestionIds(round, data) {
     const ids = new Set();
     for (const { questionId, correct, revision } of round.attempts) {
       if (!correct && byId.get(questionId)?.revision === revision) ids.add(questionId);
     }
-    return [...ids];
+    if (!data || !ids.size) return [...ids];
+    const { perQuestion } = progress(data);
+    return [...ids].filter(id => perQuestion.get(id)?.open);
   }
 
   /** @param {LiDData} data @param {string} roundId @param {string} id */
   function startMissedPractice(data, roundId, id) {
     if (!ready || findPractice(data, 'errors')) return data;
     const round = data.rounds.find(item => item.id === roundId && item.completion);
-    return round ? beginPractice(data, 'errors', id, missedQuestionIds(round)) : data;
+    return round ? beginPractice(data, 'errors', id, missedQuestionIds(round, data)) : data;
   }
 
   function checkPractice(data, id, index, choice, now = Date.now()) {
     const practice = data.practice;
-    if (!practice || practice.id !== id || practice.index !== index || !validChoice(choice)) return data;
+    if (!practice || practice.id !== id || practice.index !== index || (choice !== null && !validChoice(choice))) return data;
     const round = data.rounds.find(item => item.id === id);
     if (round.attempts[index]) return data;
     const item = practice.items[index];
@@ -509,7 +548,7 @@ const LiDLearning = (() => {
       ...data,
       rounds: replaceRound(data, { ...round, attempts: [...round.attempts, attempt] }),
     };
-    return round.mode === 'daily' ? updated : refreshDaily(updated, now);
+    return refreshQueues(updated, now, round.mode);
   }
 
   function nextPractice(data, id, index, now = Date.now()) {
@@ -563,7 +602,7 @@ const LiDLearning = (() => {
       at, reason: now >= exam.deadline ? 'expired' : 'submitted', unanswered,
       questionIds: exam.questionIds, elapsedMs: Math.max(0, at - (exam.deadline - examTime)),
     };
-    return refreshDaily({
+    return refreshQueues({
       ...data, exam: null, rounds: replaceRound(data, { id, mode: 'exam', attempts, completion }),
     }, now);
   }
@@ -598,7 +637,7 @@ const LiDLearning = (() => {
     questions, byId, ready, blank, batchSize, examSize, examRules, progress, dailyIds, completionEstimate, topics, topicProgress,
     readData, readRounds, mergeRounds,
     readSavedQuestionIds, toggleSavedQuestion,
-    startPractice, findPractice, startMissedPractice, missedQuestionIds, checkPractice, nextPractice, stopPractice,
+    startPractice, findPractice, isPastDaily, startMissedPractice, missedQuestionIds, checkPractice, nextPractice, stopPractice,
     startExam, selectExam, moveExam, finishExam, examResult,
   };
 })();

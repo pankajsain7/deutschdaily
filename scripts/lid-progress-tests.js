@@ -185,6 +185,55 @@ async function testDailyProgress({ lid, store, sync }) {
   assert.deepEqual(ids(daily(partial)), catalog.slice(15, 25));
 }
 
+async function testLearningHistory({ lid, store, sync }) {
+  const tomorrow = start + 86400000;
+  const first = lid.questions[0];
+  const daily = lid.startPractice(lid.blank(), 'daily', practiceId, start);
+  let data = answerCurrent(lid, daily, start);
+  assert(lid.progress(data).learnedIds.has(first.id), 'first correct answer earns credit immediately');
+  data = lid.startExam(data, examId, start, () => 0.999);
+  data = lid.selectExam(data, examId, 0, (first.answer + 1) % 4, start + 1);
+  assert(lid.progress(data).learnedIds.has(first.id), 'draft exam answers do not change learning status');
+  data = lid.finishExam(data, examId, start + 2);
+  assert.equal(lid.progress(data).learnedIds.size, 0, 'a submitted mock exam miss removes credit');
+  assert.equal(lid.progress(data).perQuestion.size, 1, 'blank exam answers stay unseen');
+
+  const review = (state, id, at, correct) => answerCurrent(lid,
+    lid.startPractice(state, 'errors', id.repeat(32), at), at, correct);
+  data = review(data, '3', start + 3, true);
+  data = review(data, '4', start + 4, false);
+  assert.equal(lid.progress(data).openErrors[0].recovered, 0, 'a new miss resets the recovery');
+  data = review(data, '5', start + 5, true);
+  const pending = lid.startPractice(data, 'errors', '6'.repeat(32), start + 6);
+  const recovered = answerCurrent(lid, lid.startPractice(data, 'politics', '7'.repeat(32), tomorrow), tomorrow);
+  assert.equal(lid.progress(recovered).learnedIds.size, 1);
+  assert.equal(lid.startMissedPractice(recovered, examId, '8'.repeat(32)), recovered,
+    'a historical result cannot reopen a resolved mistake');
+  const exported = JSON.parse(JSON.stringify(recovered));
+  await store.update(() => pending);
+  assert(await store.importBackup(exported));
+  assert(await store.importBackup(exported));
+  const synced = sync.mergeProgress(sync.baselineOf(data), pending, recovered);
+  for (const merged of [store.backup(), synced]) {
+    assert(!lid.findPractice(merged, 'errors'), 'resolved mistakes disappear from pending practice');
+    assert.equal(lid.progress(merged).learnedIds.size, 1);
+    assert.equal(lid.progress(merged).attempts, 6);
+    const history = state => JSON.stringify(state.rounds.filter(round => round.attempts.length)
+      .map(round => [round.id, round.mode, round.attempts]));
+    assert.equal(history(merged), history(exported), 'every dated answer is preserved once');
+  }
+}
+
+function testMistakeOrder({ lid }) {
+  const tomorrow = start + 86400000;
+  let data = lid.startPractice(lid.blank(), 'all', practiceId, start);
+  for (let i = 0; i < 3; i++) data = answerCurrent(lid, data, start + i, false);
+  data = answerCurrent(lid, lid.startPractice(data, 'society', '3'.repeat(32), start + 3), start + 3, false);
+  const errors = lid.startPractice(data, 'errors', '4'.repeat(32), tomorrow);
+  assert.deepEqual(Array.from(errors.practice.items, item => item.questionId), ['de-002', 'de-001', 'de-003'],
+    'frequent mistakes come first, then older ones');
+}
+
 async function testFirstPass({ lid, store }) {
   const tomorrow = start + 86400000;
   const catalog = Array.from(lid.questions, item => item.id);
@@ -218,6 +267,8 @@ async function testFirstPass({ lid, store }) {
   const reviews = lid.startPractice(state, 'daily', '6'.repeat(32), tomorrow);
   assert.equal(queue(reviews).length, 10);
   assert(queue(reviews).every(id => catalog.indexOf(id) < 307));
+  const stats = lid.progress(state);
+  assert(queue(reviews).every(id => stats.learnedIds.has(id)), 'open mistakes never enter daily reviews');
   assert.deepEqual(Array.from(lid.readData(structuredClone(state)).rounds.flatMap(
     round => round.attempts.map(item => item.questionId))), catalog, 'all 310 IDs survive exactly once');
 
@@ -240,6 +291,8 @@ async function testLiDProgress() {
   await testConcurrentPractice(app);
   await testBackup(app);
   await testDailyProgress(loadApp());
+  await testLearningHistory(loadApp());
+  testMistakeOrder(loadApp());
   await testFirstPass(loadApp());
   console.log('LiD catalog upgrade, grade, first pass, sync and backup tests passed');
 }

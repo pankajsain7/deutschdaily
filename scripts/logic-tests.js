@@ -830,6 +830,7 @@ async function testLiD() {
   assert.equal(stats.openErrors[0].wrong, 1);
   assert.deepEqual([...lid.missedQuestionIds(data.rounds[0])], [firstId]);
   assert.equal(stats.perQuestion.size, 10);
+  assert.equal(stats.learnedIds.size, 9);
   assert.equal(stats.attempts, 10);
 
   const legacyHistory = lid.readData({
@@ -848,13 +849,14 @@ async function testLiD() {
     data = lid.nextPractice(data, id, 0, timestamp(offset));
   };
   answerError(2, 0);
-  assert.equal(lid.progress(data, days(0)).openErrors[0].due, days(1), 'same-day practice does not advance a review');
-  answerError(3, 1);
-  assert.equal(lid.progress(data, days(1)).openErrors[0].due, days(4));
-  answerError(4, 4);
-  stats = lid.progress(data, days(4));
-  assert.equal(stats.openErrors.length, 0, 'two due successes on different days resolve the error');
-  assert.equal(stats.errors[0].due, days(11));
+  assert.equal(lid.progress(data, days(0)).openErrors[0].recovered, 1, 'the first correction can be immediate');
+  answerError(3, 0);
+  assert.equal(lid.progress(data, days(0)).openErrors[0].recovered, 1, 'a second success today cannot resolve the error');
+  answerError(4, 1);
+  stats = lid.progress(data, days(1));
+  assert.equal(stats.openErrors.length, 0, 'two correct study days resolve the error');
+  assert.equal(stats.learnedIds.size, 10);
+  assert.equal(stats.errors[0].due, days(4));
 
   const firstDaily = lid.startPractice(lid.blank(), 'daily', roundId(5), start);
   assert.deepEqual(firstDaily.practice.items.map(item => item.questionId),
@@ -884,6 +886,7 @@ async function testLiD() {
   assert.equal(lid.progress(all).openErrors.length, 1, 'a catalog miss carries over to mistake practice');
   assert.equal(lid.startPractice(all, 'daily', roundId(8), start).practice, null);
   const afterCoverage = lid.startPractice(all, 'daily', roundId(8), timestamp(1));
+  assert(!afterCoverage.practice.items.some(item => item.questionId === 'de-001'), 'open mistakes stay separate after coverage');
   assert.deepEqual(afterCoverage.practice.items.map(item => item.questionId),
     lid.progress(all, days(1)).due.slice(0, 10).map(item => item.question.id),
     'scheduled reviews resume once the whole catalog has been attempted');
@@ -1029,7 +1032,9 @@ function mountLiDForTest() {
     return events.get('click')({ target: { closest: () => trigger } });
   };
   const submit = (id, choice, questionId = root.innerHTML.match(/data-question-id="([^"]+)"/)?.[1]) => events.get('submit')({
-    target: { matches: selector => selector === '.lid-exercise-form', dataset: { lidRound: id, index: '0', questionId } },
+    target: { matches: selector => selector === '.lid-exercise-form', dataset: {
+      lidRound: id, index: root.innerHTML.match(/data-index="(\d+)"/)?.[1] ?? '0', questionId,
+    } },
     submitter: { name: 'lid-choice', value: String(choice) },
     preventDefault: () => {},
   });
@@ -1065,7 +1070,8 @@ async function testLiDTextBackup() {
     document: { getElementById: id => elements.get(id), addEventListener() {}, documentElement: makeElement() },
   });
 
-  const source = lid.toggleSavedQuestion(lid.startPractice(lid.blank(), 'daily', randomUUID()), 'de-001');
+  const daily = lid.startPractice(lid.blank(), 'daily', randomUUID());
+  const source = lid.toggleSavedQuestion(lid.checkPractice(daily, daily.practice.id, 0, null), 'de-001');
   await LiDStore.update(() => source);
   await exportButton.click();
   assert.deepEqual(JSON.parse(copied).lid, JSON.parse(JSON.stringify(source)));
@@ -1098,7 +1104,102 @@ async function testLiDTextBackup() {
   assert(refreshed);
   assert.deepEqual([...LiDStore.read().savedQuestionIds], ['de-002', 'de-001']);
   assert.equal(LiDStore.read().practice.id, source.practice.id);
+  assert.deepEqual(LiDStore.read().rounds, source.rounds, 'text backup restores the reveal and its timestamp');
   console.log('LiD text backup tests passed');
+}
+
+async function testLiDImportedDailyRound() {
+  const { LiDLearning: lid, LiDStore, LiDView, addDaysISO } = t;
+  const { root, click, submit } = mountLiDForTest();
+  const yesterday = new Date(`${addDaysISO(-1)}T12:00:00`).getTime();
+  let backup = lid.blank();
+  for (let i = 0; i < 23; i++) {
+    if (!backup.practice) backup = lid.startPractice(backup, 'daily', randomUUID(), yesterday);
+    const { id, index } = backup.practice;
+    const choice = (lid.questions[i].answer + (i < 2 ? 1 : 0)) % 4;
+    backup = lid.checkPractice(backup, id, index, choice, yesterday);
+    if (i < 22) backup = lid.nextPractice(backup, id, index, yesterday);
+  }
+  const restore = async () => {
+    assert(await LiDStore.importBackup(JSON.parse(JSON.stringify(backup))));
+    LiDView.refresh();
+  };
+  await restore();
+  assert.match(root.innerHTML, /<strong>21<\/strong> \/ 310 gelernt/);
+  assert.match(root.innerHTML, /23 bearbeitet · 287 neu/);
+  assert.match(root.innerHTML, />10 neue Fragen</);
+  await click('start-practice', 'daily');
+  const dailyId = LiDStore.read().practice.id;
+  for (let i = 0; i < 10; i++) {
+    const question = lid.questions[23 + i];
+    assert(root.innerHTML.includes(`data-question-id="${question.id}"`), 'each question is new after import');
+    await submit(dailyId, (question.answer + (i === 0 ? 1 : 0)) % 4);
+    await click('next-practice', '', { dataset: { lidRound: dailyId, index: String(i) } });
+    if (i === 3) {
+      await click('home');
+      await click('start-practice', 'daily');
+      assert.equal(LiDStore.read().practice.id, dailyId, 'a same-day round still resumes');
+    }
+  }
+  await click('home');
+  await restore();
+  assert.match(root.innerHTML, /<strong>30<\/strong> \/ 310 gelernt/);
+  assert.match(root.innerHTML, /33 bearbeitet · 277 neu/);
+  assert.match(root.innerHTML, /class="lid-coverage" value="30" max="310"/);
+  assert.equal(lid.progress(LiDStore.read()).openErrors.length, 3);
+  assert.equal(lid.progress(LiDStore.read()).attempts, 33);
+  await click('start-practice', 'daily');
+  assert.match(root.innerHTML, /data-question-id="de-034"/);
+
+  // Older versions could issue the same ten questions again the following day.
+  await click('home');
+  const repeated = structuredClone(backup.rounds[0]);
+  repeated.id = randomUUID();
+  repeated.completion.at = Date.now();
+  for (const attempt of repeated.attempts) {
+    attempt.at = repeated.completion.at;
+    attempt.day = addDaysISO(0);
+    attempt.choice = lid.byId.get(attempt.questionId).answer;
+    attempt.correct = true;
+  }
+  await LiDStore.update(() => lid.blank());
+  backup.rounds.push(repeated);
+  await restore();
+  assert.match(root.innerHTML, /<strong>21<\/strong> \/ 310 gelernt/);
+  assert.match(root.innerHTML, /23 bearbeitet · 287 neu/);
+  assert.equal(lid.progress(LiDStore.backup()).attempts, 33);
+  await click('start-practice', 'daily');
+  assert.match(root.innerHTML, /data-question-id="de-024"/);
+  console.log('LiD imported daily rounds and repeat counts passed');
+}
+
+async function testLiDReveal() {
+  const { LiDLearning: lid, LiDStore } = t;
+  const { root, click, submit } = mountLiDForTest();
+  await click('start-practice', 'daily');
+  const { id } = LiDStore.read().practice;
+  assert.equal(root.innerHTML.match(/class="lid-option"/g).length, 4);
+  assert.match(root.innerHTML, /value="reveal">Weiß ich nicht/);
+  await submit(id, 'reveal');
+  assert.match(root.innerHTML, /Lösung angezeigt/);
+  assert.match(root.innerHTML, /lid-option-correct/);
+  assert.doesNotMatch(root.innerHTML, /lid-option-wrong|value="reveal"/);
+  const attempt = LiDStore.backup().rounds[0].attempts[0];
+  assert.equal(attempt.choice, null);
+  assert.equal(attempt.correct, false);
+  assert.equal(attempt.questionId, 'de-001');
+  await click('next-practice', '', { dataset: { lidRound: id, index: '0' } });
+  assert.match(root.innerHTML, /data-question-id="de-002"/);
+  await click('home');
+  assert.match(root.innerHTML, /<strong>0<\/strong> \/ 310 gelernt/);
+  assert.match(root.innerHTML, /1 bearbeitet · 309 neu/);
+  await click('start-practice', 'errors');
+  const review = LiDStore.read().practice;
+  assert.deepEqual(Array.from(review.items, item => item.questionId), ['de-001']);
+  await submit(review.id, lid.questions[0].answer);
+  assert.match(root.innerHTML, /An einem weiteren Tag/);
+  assert.equal(lid.progress(LiDStore.read()).learnedIds.size, 0);
+  console.log('LiD solution reveal and correction feedback passed');
 }
 
 async function testLiDCompletionEstimate() {
@@ -1221,7 +1322,7 @@ async function testLiDTopics() {
   const question = lid.byId.get(politics.items[0].questionId);
   await submit(politics.id, (question.answer + 1) % 4);
   await click('home');
-  assert.match(root.innerHTML, /Politik in der Demokratie<\/strong>[^]*?class="lid-row-meta">1\/\d+</);
+  assert.match(root.innerHTML, /Politik in der Demokratie<\/strong>[^]*?class="lid-row-meta">0\/\d+</);
   await click('start-practice', 'history');
   const switched = lid.readData(JSON.parse(store[LiDStore.key]));
   assert.equal(switched.parkedPractices[0].id, politics.id, 'each topic retains its own saved position');
@@ -1258,6 +1359,7 @@ async function testLiDExamProfile() {
   assert.equal(LiDStore.read().exam, null, 'opening the Probetest screen does not start the timer');
 
   await click('start-exam');
+  assert.doesNotMatch(root.innerHTML, /value="reveal"|Lösung zeigen/);
   assert.equal([...root.innerHTML.matchAll(/class="lid-exam-number/g)].length, 33);
   assert.match(root.innerHTML, /id="lid-timer"/);
   assert.doesNotMatch(root.innerHTML, /lid-en|toggle-english/, 'the Probetest stays German only');
@@ -1447,7 +1549,8 @@ async function testLiDSync() {
   assert(!Object.hasOwn(store.backup(), 'syncBase'), 'manual backups exclude the sync baseline');
 }
 
-testLiD().then(testLiDTextBackup).then(testLiDCompletionEstimate).then(testLiDErrorTraining).then(testLiDTopics)
+testLiD().then(testLiDTextBackup).then(testLiDImportedDailyRound).then(testLiDReveal)
+  .then(testLiDCompletionEstimate).then(testLiDErrorTraining).then(testLiDTopics)
   .then(testLiDExamProfile).then(testLiDBookmarks)
   .then(testLiDPracticeFeedback).then(testLiDExamOverlap).then(testLiDSync).then(testLiDProgress)
   .catch(error => {
