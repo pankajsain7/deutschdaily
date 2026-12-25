@@ -324,7 +324,7 @@ const LiDLearning = (() => {
     return dateKey(d);
   }
 
-  /** @param {LiDData} data @param {string} day @returns {string | null} */
+  /** @param {LiDData} data @param {string} day @returns {{ date: string, usesDefaultPace: boolean } | null} */
   function completionEstimate(data, day = today()) {
     /** @type {Set<string>} */
     const studyDays = new Set();
@@ -341,10 +341,13 @@ const LiDLearning = (() => {
     }
 
     const remaining = questions.length - answeredIds.size;
-    if (studyDays.size < 2 || remaining === 0) return null;
+    if (remaining === 0) return null;
 
-    const daysRemaining = Math.ceil(remaining * studyDays.size / answeredIds.size);
-    return addCalendarDays(day, daysRemaining);
+    const usesDefaultPace = answeredIds.size === 0;
+    const daysRemaining = usesDefaultPace
+      ? Math.ceil(remaining / batchSize)
+      : Math.ceil(remaining * studyDays.size / answeredIds.size);
+    return { date: addCalendarDays(day, daysRemaining), usesDefaultPace };
   }
 
   /** @param {Pick<LiDData, 'rounds'>} data */

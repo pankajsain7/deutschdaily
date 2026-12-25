@@ -1,5 +1,5 @@
 const LiDView = (() => {
-  const { examRules, examSize } = LiDLearning;
+  const { batchSize, examRules, examSize } = LiDLearning;
   const testDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
   const estimateDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
   const chevron = '<path d="m9 6 6 6-6 6"/>';
@@ -102,12 +102,12 @@ const LiDView = (() => {
     const total = LiDLearning.questions.length;
     const learned = stats.learnedIds.size;
     const unseen = total - stats.perQuestion.size;
-    const completionDay = LiDLearning.completionEstimate(data);
+    const completion = LiDLearning.completionEstimate(data);
     const errors = stats.openErrors.length;
     const saved = data.savedQuestionIds.length;
     const [last] = completedExams(data);
     const daily = LiDLearning.findPractice(data, 'daily');
-    const batch = LiDLearning.dailyIds(stats).slice(0, LiDLearning.batchSize);
+    const batch = LiDLearning.dailyIds(stats).slice(0, batchSize);
     const reviews = batch.filter(id => stats.perQuestion.has(id)).length;
     const fresh = batch.length - reviews;
     const dailyNote = daily && !LiDLearning.isPastDaily(daily) ? `Fortsetzen · ${daily.attempts.length} beantwortet`
@@ -123,7 +123,7 @@ const LiDView = (() => {
       <p class="lid-count"><strong>${learned}</strong> / ${total} gelernt</p>
       ${bar(learned, total)}
       <p class="lid-sub">${stats.perQuestion.size} bearbeitet · ${unseen} neu</p>
-      ${completionDay ? `<p class="lid-sub">Alle ${total} Fragen voraussichtlich bis zum <time datetime="${completionDay}">${estimateDate.format(new Date(completionDay))}</time> bearbeitet.</p>` : ''}
+      ${completion ? `<p class="lid-sub">Alle ${total} Fragen voraussichtlich bis zum <time datetime="${completion.date}">${estimateDate.format(new Date(completion.date))}</time> bearbeitet${completion.usesDefaultPace ? ` (bei ${batchSize} Fragen pro Tag)` : ''}.</p>` : ''}
       <button type="button" class="lid-start" data-lid-action="start-practice" data-value="daily"${dailyNote ? '' : ' disabled'}>
         <strong>Tägliche Runde</strong>
         <span>${escapeHtml(dailyNote || 'Heute nichts fällig')}</span>
@@ -213,7 +213,7 @@ const LiDView = (() => {
   }
 
   function practiceFeedback(answer, data) {
-    if (!answer) return '<button type="submit" class="lid-reveal" name="lid-choice" value="reveal">Weiß ich nicht – Lösung zeigen</button>';
+    if (!answer) return '';
     const label = answer.choice === null ? 'Lösung angezeigt' : answer.correct ? 'Richtig' : 'Falsch';
     const record = LiDLearning.progress(data).perQuestion.get(answer.questionId);
     const note = !record?.open ? '' : record.recovered
@@ -545,8 +545,7 @@ const LiDView = (() => {
         const item = current.practice?.items[index];
         // A sync or another tab can replace a pending question at the same index.
         if (!item || item.questionId !== form.dataset.questionId || inExam(current, item.questionId)) return current;
-        const selected = choice.value === 'reveal' ? null : Number(choice.value);
-        return LiDLearning.checkPractice(current, form.dataset.lidRound, index, selected);
+        return LiDLearning.checkPractice(current, form.dataset.lidRound, index, Number(choice.value));
       });
       if (screen !== 'practice') return;
       if (!data.practice) return display('home');

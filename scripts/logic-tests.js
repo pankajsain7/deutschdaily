@@ -1173,14 +1173,18 @@ async function testLiDImportedDailyRound() {
   console.log('LiD imported daily rounds and repeat counts passed');
 }
 
-async function testLiDReveal() {
-  const { LiDLearning: lid, LiDStore } = t;
+async function testLiDLegacyReveal() {
+  const { LiDLearning: lid, LiDStore, LiDView } = t;
   const { root, click, submit } = mountLiDForTest();
   await click('start-practice', 'daily');
   const { id } = LiDStore.read().practice;
-  assert.equal(root.innerHTML.match(/class="lid-option"/g).length, 4);
-  assert.match(root.innerHTML, /value="reveal">Weiß ich nicht/);
+  assert.equal(root.innerHTML.match(/name="lid-choice"/g).length, 4);
+  assert.doesNotMatch(root.innerHTML, /value="reveal"|Lösung zeigen/);
   await submit(id, 'reveal');
+  assert.equal(LiDStore.read().rounds[0].attempts.length, 0);
+
+  await LiDStore.update(data => lid.checkPractice(data, id, 0, null));
+  LiDView.refresh();
   assert.match(root.innerHTML, /Lösung angezeigt/);
   assert.match(root.innerHTML, /lid-option-correct/);
   assert.doesNotMatch(root.innerHTML, /lid-option-wrong|value="reveal"/);
@@ -1199,12 +1203,12 @@ async function testLiDReveal() {
   await submit(review.id, lid.questions[0].answer);
   assert.match(root.innerHTML, /An einem weiteren Tag/);
   assert.equal(lid.progress(LiDStore.read()).learnedIds.size, 0);
-  console.log('LiD solution reveal and correction feedback passed');
+  console.log('LiD practice options and legacy reveal feedback passed');
 }
 
 async function testLiDCompletionEstimate() {
   const { LiDLearning: lid, LiDStore, LiDView, addDaysISO } = t;
-  const { root } = mountLiDForTest();
+  const { root, click, submit } = mountLiDForTest();
   const timestamp = offset => new Date(`${addDaysISO(offset)}T12:00:00`).getTime();
   const answer = (data, offset) => {
     const { id, index, items } = data.practice;
@@ -1217,33 +1221,45 @@ async function testLiDCompletionEstimate() {
     LiDView.refresh();
   };
 
+  const initialEstimate = lid.completionEstimate(lid.blank());
+  assert.equal(initialEstimate.date, addDaysISO(31));
+  assert.equal(initialEstimate.usesDefaultPace, true);
+  assert(root.innerHTML.includes(`<time datetime="${initialEstimate.date}">`), 'the home screen shows a forecast before the first answer');
+  assert.match(root.innerHTML, /bei 10 Fragen pro Tag/);
+
+  await click('start-practice', 'daily');
+  await submit(LiDStore.read().practice.id, lid.questions[0].answer);
+  await click('home');
+  assert(root.innerHTML.includes(`<time datetime="${addDaysISO(309)}">`), 'the first answer immediately sets the pace');
+  assert.doesNotMatch(root.innerHTML, /bei 10 Fragen pro Tag/);
+
   let data = lid.startPractice(lid.blank(), 'all', randomUUID(), timestamp(-6));
+  assert.deepEqual(lid.completionEstimate(answer(data, 1)), initialEstimate, 'future answers do not set the pace');
   data = answer(answer(data, -6), -6);
-  assert.equal(lid.completionEstimate(answer(data, 1)), null, 'future answers do not count toward the two-day minimum');
-  await render(data);
-  assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/, 'one study day is insufficient');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(154), 'one prior study day sets the pace');
 
   const secondDay = answer(data, 0);
-  assert.equal(lid.completionEstimate(secondDay), addDaysISO(205), 'today counts as the second study day');
+  assert.equal(lid.completionEstimate(secondDay).date, addDaysISO(205), 'today counts as the second study day');
+  await render(lid.blank());
   assert(await LiDStore.importBackup(secondDay));
   LiDView.refresh();
   assert(root.innerHTML.includes(`<time datetime="${addDaysISO(205)}">`), 'importing today’s answers shows the estimate immediately');
 
   data = answer(data, -4);
-  assert.equal(lid.completionEstimate(data), addDaysISO(205), 'the estimate starts after two prior study days');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(205), 'the estimate includes both prior study days');
   await render(data);
   assert.match(root.innerHTML, /voraussichtlich bis zum/, 'the home screen shows the estimate after two prior study days');
 
   const reviewId = randomUUID();
   const review = lid.startPractice(data, 'politics', reviewId, timestamp(-2));
   data = lid.stopPractice(answer(review, -2), reviewId);
-  assert.equal(lid.completionEstimate(data), addDaysISO(307), 'a review-only day counts with zero new questions');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(307), 'a review-only day counts with zero new questions');
 
   data = answer(answer(answer(data, -1), -1), -1);
-  assert.equal(lid.completionEstimate(data), addDaysISO(203), 'the estimate averages all four prior study days and rounds up');
+  assert.equal(lid.completionEstimate(data).date, addDaysISO(203), 'the estimate averages all four prior study days and rounds up');
   data = answer(data, 0);
   const expectedDay = addDaysISO(217);
-  assert.equal(lid.completionEstimate(data), expectedDay, 'today’s answers contribute to the average across all five study days');
+  assert.equal(lid.completionEstimate(data).date, expectedDay, 'today’s answers contribute to the average across all five study days');
   await render(data);
   const expectedLabel = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' })
     .format(new Date(`${expectedDay}T12:00:00`));
@@ -1252,6 +1268,8 @@ async function testLiDCompletionEstimate() {
 
   while (data.practice) data = answer(data, 0);
   assert.equal(lid.completionEstimate(data), null, 'no estimate is needed after answering all questions');
+  await render(data);
+  assert.doesNotMatch(root.innerHTML, /voraussichtlich bis zum/);
 }
 
 async function testLiDErrorTraining() {
@@ -1549,7 +1567,7 @@ async function testLiDSync() {
   assert(!Object.hasOwn(store.backup(), 'syncBase'), 'manual backups exclude the sync baseline');
 }
 
-testLiD().then(testLiDTextBackup).then(testLiDImportedDailyRound).then(testLiDReveal)
+testLiD().then(testLiDTextBackup).then(testLiDImportedDailyRound).then(testLiDLegacyReveal)
   .then(testLiDCompletionEstimate).then(testLiDErrorTraining).then(testLiDTopics)
   .then(testLiDExamProfile).then(testLiDBookmarks)
   .then(testLiDPracticeFeedback).then(testLiDExamOverlap).then(testLiDSync).then(testLiDProgress)
